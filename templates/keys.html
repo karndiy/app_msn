@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}API Keys{% endblock %}
+{% block heading %}API Keys{% endblock %}
+{% block content %}
+<div class="section">
+  <h2 class="section-title">Speech engine</h2>
+  <div class="panel form-group">
+    <div class="form-row"><div class="lbl"><b>Library</b><small>Python package that turns text into MP3</small></div>
+      <span class="muted">gTTS {{ gtts_version }}</span></div>
+    <div class="form-row"><div class="lbl"><b>Voice source</b><small>Text is sent over the internet; Google returns the audio</small></div>
+      <span class="muted">Google Translate speech</span></div>
+    <div class="form-row"><div class="lbl"><b>Model / voice</b><small>Chosen by Google per language; can change without notice</small></div>
+      <span class="muted">Not selectable · no model number</span></div>
+    <div class="form-row"><div class="lbl"><b>Library license</b><small>Free, including commercial use; keep the copyright notice</small></div>
+      <span class="tag ok">MIT</span></div>
+    <div class="form-row"><div class="lbl"><b>Official API</b><small>Unofficial use of a Google Translate feature, not made by Google</small></div>
+      <span class="tag api">No</span></div>
+  </div>
+  <div class="panel panel-pad" style="margin-top:12px">
+    <b>Conditions</b>
+    <ul class="muted small" style="margin:6px 0 0; padding-left:18px; line-height:1.7">
+      <li><b>No guarantee:</b> no contract or service level. Google can change, rate-limit (HTTP 429) or block it, and speech generation would fail.</li>
+      <li><b>Google's Terms of Service apply.</b> They restrict automated access outside Google's offered interfaces, so production or commercial use is a risk.</li>
+      <li><b>Privacy:</b> every message text, including API messages, is sent to Google. Don't send confidential content.</li>
+      <li><b>Internet required:</b> if the server is offline, new messages fail with "Could not generate speech".</li>
+      <li><b>For production:</b> consider Google Cloud Text-to-Speech (official, paid, selectable voices) or Piper (offline; each voice has its own license).</li>
+    </ul>
+  </div>
+</div>
+
+<div class="section">
+  <h2 class="section-title">Keys</h2>
+  <div class="panel">
+    {% if keys %}
+    <table>
+      <thead><tr><th>Name</th><th>Status</th><th class="hide-sm">Created</th><th>Last used</th><th>ID</th></tr></thead>
+      <tbody>
+      {% for k in keys %}
+        <tr>
+          <td><b>{{ k.name }}</b></td>
+          <td><span class="tag {{ 'off' if k.revoked else 'ok' }}">{{ 'Revoked' if k.revoked else 'Active' }}</span></td>
+          <td class="hide-sm muted">{{ k.created_at.replace('T', ' ') }}</td>
+          <td class="muted">{{ k.last_used_at.replace('T', ' ') if k.last_used_at else 'Never' }}</td>
+          <td class="muted">#{{ k.id }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+      <div class="empty">No API keys yet</div>
+    {% endif %}
+  </div>
+  <p class="muted small" style="margin:8px 4px 0">
+    Keys are created and revoked on the server only, so nobody can make a key from this page.
+    Only a hash of each key is stored; a key is shown once when created.
+  </p>
+</div>
+
+<div class="section">
+  <h2 class="section-title">Manage on the server</h2>
+  <div class="panel panel-pad">
+<pre class="code">.venv/bin/flask --app app create-key &lt;name&gt;   # create, prints the key once
+.venv/bin/flask --app app list-keys           # list
+.venv/bin/flask --app app revoke-key &lt;id&gt;     # revoke</pre>
+  </div>
+</div>
+
+<div class="section">
+  <h2 class="section-title">Send a message</h2>
+  <div class="panel panel-pad">
+<pre class="code">curl -X POST {{ host_url }}/api/speak \
+     -H 'X-API-Key: &lt;your-key&gt;' \
+     -H 'Content-Type: application/json' \
+     -d '{"text": "มีข้อความใหม่เข้ามาครับ", "lang": "th"}'</pre>
+    <p class="muted small" style="margin:10px 0 0">
+      <code>lang</code> and <code>slow</code> are optional; Settings defaults are used when omitted.
+      <code>Authorization: Bearer &lt;key&gt;</code> also works. Returns <code>201</code>, or <code>400</code>/<code>401</code> with an <code>error</code>.
+    </p>
+  </div>
+</div>
+
+<div class="section">
+  <h2 class="section-title">Send over MQTT</h2>
+  <div class="panel form-group">
+    <div class="form-row"><div class="lbl"><b>Status</b><small>Change the broker in Settings → MQTT subscriber</small></div>
+      {% if mqtt.mqtt_enabled %}<span class="tag ok">On</span>{% else %}<span class="tag off">Off</span>{% endif %}</div>
+    <div class="form-row"><div class="lbl"><b>Broker</b><small>Publish to the same broker appmsn subscribes to</small></div>
+      <span class="muted">{{ 'mqtts' if mqtt.mqtt_tls else 'mqtt' }}://{{ mqtt.mqtt_host or '—' }}:{{ mqtt.mqtt_port }}</span></div>
+    <div class="form-row"><div class="lbl"><b>Topic</b><small>Every message on this topic is processed</small></div>
+      <span class="muted"><code>{{ mqtt.mqtt_topic or '—' }}</code></span></div>
+    <div class="form-row"><div class="lbl"><b>Login</b><small>Broker username/password, not an API key</small></div>
+      <span class="muted">{{ mqtt.mqtt_username or 'none' }}</span></div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <table>
+      <thead><tr><th>Action</th><th>Payload (UTF-8)</th></tr></thead>
+      <tbody>
+        <tr><td><b>Speak</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "slow": false}</code></td></tr>
+        <tr><td><b>Speak (plain)</b></td><td><code>สวัสดีครับ</code> <span class="muted">— default language &amp; speed</span></td></tr>
+        <tr><td><b>Play audio</b></td><td><code>{"url": "https://host/song.mp3", "type": "audio", "title": "Song"}</code></td></tr>
+        <tr><td><b>Play video</b></td><td><code>{"url": "https://host/clip.mp4", "type": "video"}</code></td></tr>
+        <tr><td><b>Play (plain link)</b></td><td><code>https://host/song.mp3</code> <span class="muted">— audio/video from extension</span></td></tr>
+        <tr><td><b>Stop</b></td><td><code>{"type": "stop"}</code> <span class="muted">— stop playback, clear queue</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="panel panel-pad" style="margin-top:12px">
+    <b>Fields</b>
+    <ul class="muted small" style="margin:6px 0 10px; padding-left:18px; line-height:1.7">
+      <li><code>text</code> – message to speak.</li>
+      <li><code>lang</code> – optional language code (<code>th</code>, <code>en</code>, <code>ja</code>…); Settings default when omitted.</li>
+      <li><code>slow</code> – optional <code>true</code>/<code>false</code>; Settings default when omitted.</li>
+      <li><code>url</code> – http(s) link to play (<code>link</code> also works).</li>
+      <li><code>type</code> – <code>tts</code> | <code>audio</code> | <code>video</code> | <code>stop</code> (<code>mode</code> also works); guessed when omitted.</li>
+      <li><code>title</code> – optional name shown in History for a link.</li>
+    </ul>
+<pre class="code"># mosquitto_pub
+mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --capath /etc/ssl/certs{% endif %} \
+  -u '{{ mqtt.mqtt_username or '&lt;user&gt;' }}' -P '&lt;password&gt;' -q 1 \
+  -t '{{ mqtt.mqtt_topic or 'appmsn/speak' }}' \
+  -m '{"text": "มีข้อความใหม่เข้ามาครับ", "lang": "th"}'
+
+# Python demo sender (mqtt_speak_sender.py in the app folder)
+MQTT_USER='{{ mqtt.mqtt_username or '&lt;user&gt;' }}' MQTT_PASSWORD='&lt;password&gt;' \
+  python3 mqtt_speak_sender.py --host {{ mqtt.mqtt_host or '&lt;broker&gt;' }} --port {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --tls{% endif %} \
+  "มีข้อความใหม่เข้ามาครับ" --lang th</pre>
+    <p class="muted small" style="margin:10px 0 0">
+      Bad payloads are skipped and shown as <i>last error</i> in Settings → MQTT subscriber
+      (also <code>GET /api/mqtt/status</code>). MQTT messages appear in History with source <span class="tag mqtt">MQTT</span>.
+    </p>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, speech_row with context %}
+{% block title %}History{% endblock %}
+{% block heading %}History{% endblock %}
+{% block content %}
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="Search messages" aria-label="Search">
+  <select name="lang" aria-label="Language" onchange="this.form.submit()">
+    <option value="">All languages</option>
+    {% for code, name in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == lang }}>{{ name }}</option>{% endfor %}
+  </select>
+  <div class="segmented" role="tablist">
+    {% for val, label in [('', 'All'), ('web', 'Web'), ('api', 'API'), ('mqtt', 'MQTT')] %}
+      <a href="{{ url_for('history', q=q or None, lang=lang or None, source=val or None) }}" class="{{ 'active' if source == val }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+  <input type="hidden" name="source" value="{{ source }}">
+</form>
+
+<div class="panel">
+  {# Live feed only on the unfiltered first page, so new messages don't break filters/paging #}
+  <ul class="list" id="{{ 'feed' if page_no == 1 and not filtered else 'staticList' }}" data-limit="{{ 20 }}">
+    {% for s in speeches %}{{ speech_row(s, request.full_path) }}{% endfor %}
+  </ul>
+  <div class="empty" id="empty" {% if speeches %}hidden{% endif %}>{{ 'No matching messages' if filtered else 'No messages yet' }}</div>
+  {% if pages > 1 %}
+  <div class="pager">
+    <span>{{ total }} message{{ '' if total == 1 else 's' }} · page {{ page_no }} of {{ pages }}</span>
+    <span>
+      {% if page_no > 1 %}<a class="btn sm" href="{{ url_for('history', q=q or None, lang=lang or None, source=source or None, page=page_no - 1) }}">‹ Newer</a>{% endif %}
+      {% if page_no < pages %}<a class="btn sm" href="{{ url_for('history', q=q or None, lang=lang or None, source=source or None, page=page_no + 1) }}">Older ›</a>{% endif %}
+    </span>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, speech_row with context %}
+{% block title %}Dashboard{% endblock %}
+{% block heading %}Dashboard{% endblock %}
+{% block content %}
+<div class="grid stats">
+  <div class="panel stat"><div class="label">{{ icon('msg') }} Total messages</div><div class="value" id="statTotal">{{ stats.total }}</div></div>
+  <div class="panel stat"><div class="label">{{ icon('today') }} Today</div><div class="value" id="statToday">{{ stats.today }}</div></div>
+  <div class="panel stat"><div class="label">{{ icon('api') }} Via API</div><div class="value" id="statApi">{{ stats.api }}</div></div>
+  <div class="panel stat"><div class="label">{{ icon('key') }} Active keys</div><div class="value">{{ stats.active_keys }}</div></div>
+</div>
+
+<div class="grid two-col">
+  <div>
+    <div class="section">
+      <h2 class="section-title">New message</h2>
+      <form class="panel composer" id="speakForm" method="post" action="{{ url_for('speak') }}">
+        <textarea name="text" id="text" maxlength="5000" placeholder="Type something to speak…  (⌘/Ctrl + Enter to send)" required></textarea>
+        <div class="bar-row">
+          <select name="lang" id="lang" aria-label="Language">
+            {% for code, name in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == settings.default_lang }}>{{ name }}</option>{% endfor %}
+          </select>
+          <label class="inline-label">
+            <span class="switch"><input type="checkbox" name="slow" id="slow" {{ 'checked' if settings.default_slow }}><span></span></span>
+            Slow
+          </label>
+          <span class="counter"><span id="count">0</span> / 5000</span>
+          <button class="btn primary" type="submit">{{ icon('send') }} Speak</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="section">
+      <h2 class="section-title">Live feed <a class="more" href="{{ url_for('history') }}">View all</a></h2>
+      <div class="panel">
+        <ul class="list" id="feed" data-limit="10">
+          {% for s in speeches %}{{ speech_row(s, request.path) }}{% endfor %}
+        </ul>
+        <div class="empty" id="empty" {% if speeches %}hidden{% endif %}>No messages yet</div>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="section">
+      <h2 class="section-title">Last 7 days</h2>
+      <div class="panel panel-pad">
+        <div class="bars">
+          {% for d in stats.days %}
+          <div class="bar" title="{{ d.date }}: {{ d.count }}">
+            <span class="n">{{ d.count }}</span>
+            <span class="fill {{ 'zero' if not d.count }}" style="height: {{ d.pct }}%"></span>
+            <span class="d">{{ d.label }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2 class="section-title">Status</h2>
+      <div class="panel form-group">
+        <div class="form-row"><div class="lbl"><b>Server speaker</b><small>Plays every new message on the Pi</small></div>
+          <span class="tag {{ 'ok' if settings.play_on_server and ffplay_ok else 'off' }}">{{ 'On' if settings.play_on_server and ffplay_ok else ('No ffplay' if not ffplay_ok else 'Off') }}</span></div>
+        <div class="form-row"><div class="lbl"><b>Default voice</b><small>Used when no language is given</small></div>
+          <span class="muted">{{ languages[settings.default_lang] }}{{ ' · slow' if settings.default_slow }}</span></div>
+        <div class="form-row"><div class="lbl"><b>Check interval</b><small>How often browsers look for new messages</small></div>
+          <span class="muted">{{ settings.poll_seconds }} s</span></div>
+        <div class="form-row"><a href="{{ url_for('settings_page') }}">Open Settings…</a></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

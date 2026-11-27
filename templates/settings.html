@@ -1,0 +1,170 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Settings{% endblock %}
+{% block heading %}Settings{% endblock %}
+{% block content %}
+<form method="post" style="max-width:640px">
+  <div class="section">
+    <h2 class="section-title">Appearance</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>Theme</b><small>Preview applies instantly. Save to keep it.</small></div>
+        <div class="themes" role="radiogroup" aria-label="Theme">
+          {% for key, label in themes.items() %}
+          <label class="theme-opt">
+            <input type="radio" name="theme" value="{{ key }}" {{ 'checked' if settings.theme == key }}>
+            <span class="thumb t-{{ key }}"></span>
+            <span>{{ label }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">Voice</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>Default language</b><small>Preselected in the composer and used by the API when no language is sent</small></div>
+        <select name="default_lang">
+          {% for code, name in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == settings.default_lang }}>{{ name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Slow speech by default</b><small>Speak more slowly unless told otherwise</small></div>
+        <label class="switch"><input type="checkbox" name="default_slow" {{ 'checked' if settings.default_slow }}><span></span></label>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">Server speaker</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>Play new messages on the server</b>
+          <small>{{ 'Uses the Pi headphone jack / HDMI output' if ffplay_ok else 'ffplay is not installed — server playback unavailable' }}</small></div>
+        <label class="switch"><input type="checkbox" name="play_on_server" {{ 'checked' if settings.play_on_server }} {{ 'disabled' if not ffplay_ok }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Volume</b><small>Applies to messages played after saving</small></div>
+        <input type="range" name="server_volume" min="0" max="100" step="5" value="{{ settings.server_volume }}"
+               oninput="this.nextElementSibling.value = this.value">
+        <output>{{ settings.server_volume }}</output>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Test speaker</b><small>Plays a short phrase on the server, not saved to history</small></div>
+        <button class="btn" type="button" id="testSound" {{ 'disabled' if not ffplay_ok }}>{{ icon('speaker-on') }} Play test</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">MQTT subscriber</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>Status</b>
+          <div class="mqtt-status" id="mqttStatus">
+            <span><span class="tag {{ {'connected': 'ok', 'error': 'err'}.get(mqtt.state, 'off') }}">{{ mqtt.state }}</span> {{ mqtt.detail }}</span>
+            <span>Messages received: {{ mqtt.received }}</span>
+            {% if mqtt.last_message %}<span>Last: {{ mqtt.last_message }}</span>{% endif %}
+            {% if mqtt.last_error %}<span style="color:#ff3b30">Last error: {{ mqtt.last_error }}</span>{% endif %}
+          </div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Enable MQTT</b><small>Subscribe to a topic and play every message: text is spoken, links (mp3, mp4, …) are played</small></div>
+        <label class="switch"><input type="checkbox" name="mqtt_enabled" {{ 'checked' if settings.mqtt_enabled }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Broker host</b><small>e.g. broker.example.com</small></div>
+        <input type="text" name="mqtt_host" value="{{ settings.mqtt_host }}" placeholder="broker.example.com" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Port</b><small>8883 = MQTTS (TLS), 1883 = plain MQTT</small></div>
+        <input type="number" name="mqtt_port" min="1" max="65535" value="{{ settings.mqtt_port }}" style="width:96px">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Use TLS (MQTTS)</b><small>Encrypts the connection. Turn off only for port 1883.</small></div>
+        <label class="switch"><input type="checkbox" name="mqtt_tls" {{ 'checked' if settings.mqtt_tls }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Allow self-signed certificate</b><small>Skips certificate checks. Use only on a trusted network.</small></div>
+        <label class="switch"><input type="checkbox" name="mqtt_tls_insecure" {{ 'checked' if settings.mqtt_tls_insecure }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>CA certificate file</b><small>Optional path on the Pi for a broker with its own CA, e.g. /home/admin/ca.crt</small></div>
+        <input type="text" name="mqtt_ca_file" value="{{ settings.mqtt_ca_file }}" placeholder="(system certificates)" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Username</b><small>Leave empty if the broker has no login</small></div>
+        <input type="text" name="mqtt_username" value="{{ settings.mqtt_username }}" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Password</b><small>{{ 'Saved. Leave empty to keep it.' if settings.mqtt_password else 'Not set' }}
+          {% if settings.mqtt_password %}<label><input type="checkbox" name="mqtt_password_clear"> clear</label>{% endif %}</small></div>
+        <input type="password" name="mqtt_password" value="" autocomplete="new-password">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Topic</b><small>Wildcards allowed, e.g. appmsn/#</small></div>
+        <input type="text" name="mqtt_topic" value="{{ settings.mqtt_topic }}">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>QoS</b><small>1 = every message arrives at least once</small></div>
+        <select name="mqtt_qos">{% for q in (0, 1, 2) %}<option value="{{ q }}" {{ 'selected' if settings.mqtt_qos == q }}>{{ q }}</option>{% endfor %}</select>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Client ID</b><small>Optional. Empty = random.</small></div>
+        <input type="text" name="mqtt_client_id" value="{{ settings.mqtt_client_id }}" autocomplete="off">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Stop playback</b><small>Stops the sound/video on the server and clears the queue</small></div>
+        <button class="btn" type="button" id="stopPlayer">Stop</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2 class="section-title">Browser</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>Check for new messages every</b><small>Seconds between checks (1–60)</small></div>
+        <input type="number" name="poll_seconds" min="1" max="60" value="{{ settings.poll_seconds }}" style="width:72px">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Auto-play in this browser</b><small>Saved per browser. Use the button in the toolbar.</small></div>
+        <span class="muted" id="autoState">—</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="form-actions">
+    <a class="btn" href="{{ url_for('settings_page') }}">Revert</a>
+    <button class="btn primary" type="submit">Save</button>
+  </div>
+</form>
+{% endblock %}
+{% block scripts %}
+<script>
+  document.getElementById('testSound')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const r = await fetch('{{ url_for('test_sound') }}', { method: 'POST' });
+      const d = await r.json();
+      Speak.toast(d.message || d.error, r.ok ? 'success' : 'error');
+    } catch { Speak.toast('Could not reach the server.', 'error'); }
+    finally { b.disabled = false; }
+  });
+  document.getElementById('stopPlayer').addEventListener('click', async () => {
+    try {
+      const r = await fetch('{{ url_for('player_stop') }}', { method: 'POST' });
+      Speak.toast((await r.json()).message, 'success');
+    } catch { Speak.toast('Could not reach the server.', 'error'); }
+  });
+  document.querySelectorAll('input[name=theme]').forEach((r) =>
+    r.addEventListener('change', () => { document.documentElement.dataset.theme = r.value; }));
+  const st = document.getElementById('autoState');
+  const sync = () => { st.textContent = Speak.isAuto() ? 'On' : 'Off'; };
+  sync(); document.getElementById('autoBtn').addEventListener('click', () => setTimeout(sync));
+</script>
+{% endblock %}
