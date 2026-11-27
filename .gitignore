@@ -4,3 +4,4 @@ tts.db
 audio/
 voices/*.onnx
 *.log
+tts.db-*

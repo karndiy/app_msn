@@ -1,4 +1,5 @@
-"""Text-to-Speech dashboard: Flask + SQLite + gTTS."""
+"""Text-to-Speech dashboard: Flask + SQLite + gTTS / Microsoft neural voices (edge-tts)."""
+import asyncio
 import functools
 import hashlib
 import os
@@ -16,6 +17,11 @@ import click
 from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
                    request, send_from_directory, url_for)
 from gtts import gTTS
+
+try:
+    import edge_tts  # Microsoft neural voices (online), men and women for Thai and English
+except ImportError:  # app still works with Google only
+    edge_tts = None
 
 from mqtt_sub import MqttSubscriber
 
@@ -36,6 +42,35 @@ LANGUAGES = {
     "es": "Spanish",
 }
 
+# Selectable voices for Thai and English (Settings -> Voice). Other languages use Google.
+# "google" = gTTS; any other id is a Microsoft neural voice name for edge-tts.
+GOOGLE = "google"
+VOICES = {
+    "th": [
+        {"id": GOOGLE, "name": "Google", "gender": "female", "engine": "Google"},
+        {"id": "th-TH-PremwadeeNeural", "name": "Premwadee", "gender": "female", "engine": "Microsoft"},
+        {"id": "th-TH-NiwatNeural", "name": "Niwat", "gender": "male", "engine": "Microsoft"},
+    ],
+    "en": [
+        {"id": GOOGLE, "name": "Google", "gender": "female", "engine": "Google"},
+        {"id": "en-US-JennyNeural", "name": "Jenny (US)", "gender": "female", "engine": "Microsoft"},
+        {"id": "en-US-AriaNeural", "name": "Aria (US)", "gender": "female", "engine": "Microsoft"},
+        {"id": "en-US-EmmaNeural", "name": "Emma (US)", "gender": "female", "engine": "Microsoft"},
+        {"id": "en-GB-SoniaNeural", "name": "Sonia (UK)", "gender": "female", "engine": "Microsoft"},
+        {"id": "en-US-GuyNeural", "name": "Guy (US)", "gender": "male", "engine": "Microsoft"},
+        {"id": "en-US-AndrewNeural", "name": "Andrew (US)", "gender": "male", "engine": "Microsoft"},
+        {"id": "en-US-ChristopherNeural", "name": "Christopher (US)", "gender": "male", "engine": "Microsoft"},
+        {"id": "en-GB-RyanNeural", "name": "Ryan (UK)", "gender": "male", "engine": "Microsoft"},
+    ],
+}
+GENDER_WORDS = {"male": "male", "man": "male", "men": "male", "m": "male", "ชาย": "male",
+                "female": "female", "woman": "female", "women": "female", "f": "female", "หญิง": "female"}
+EDGE_TIMEOUT = 30  # seconds
+SPEED_MIN, SPEED_MAX = 50, 200  # speech speed in % of normal
+SLOW_FACTOR = 0.7               # "slow": true = 70% of the chosen speed
+SPEED_LEVELS = [(60, "Very slow"), (80, "Slow"), (100, "Normal"), (125, "Fast"), (150, "Very fast")]
+FFMPEG = shutil.which("ffmpeg")
+
 TEST_PHRASES = {
     "th": "ทดสอบเสียง หนึ่ง สอง สาม",
     "en": "Sound test. One, two, three.",
@@ -45,6 +80,9 @@ TEST_PHRASES = {
 DEFAULT_SETTINGS = {
     "default_lang": "th",
     "default_slow": False,
+    "speech_speed": 100,        # % of normal (SPEED_MIN-SPEED_MAX), all voices
+    "voice_th": GOOGLE,         # see VOICES
+    "voice_en": GOOGLE,
     "play_on_server": os.environ.get("PLAY_ON_SERVER", "1") == "1",
     "server_volume": 100,       # 0-100, passed to ffplay
     "poll_seconds": 2,          # how often browsers check for new messages
@@ -112,6 +150,10 @@ def init_db():
             db.execute("ALTER TABLE speeches ADD COLUMN kind TEXT NOT NULL DEFAULT 'tts'")
         if "url" not in cols:
             db.execute("ALTER TABLE speeches ADD COLUMN url TEXT")
+        if "speed" not in cols:  # effective speed in % (100 = normal)
+            db.execute("ALTER TABLE speeches ADD COLUMN speed INTEGER NOT NULL DEFAULT 100")
+        if "voice" not in cols:  # voice id actually used (see VOICES); '' = Google
+            db.execute("ALTER TABLE speeches ADD COLUMN voice TEXT NOT NULL DEFAULT ''")
         db.execute("CREATE INDEX IF NOT EXISTS idx_speeches_created ON speeches(created_at)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_speeches_source ON speeches(source)")
         db.execute(
@@ -170,7 +212,9 @@ def save_settings(values):
 def inject_globals():
     last_id = get_db().execute("SELECT COALESCE(MAX(id), 0) FROM speeches").fetchone()[0]
     return {"settings": get_settings(), "languages": LANGUAGES, "themes": THEMES,
-            "sources": SOURCES, "last_id": last_id}
+            "sources": SOURCES, "last_id": last_id, "voices": VOICES,
+            "edge_ok": edge_tts is not None, "speed_levels": SPEED_LEVELS,
+            "speed_min": SPEED_MIN, "speed_max": SPEED_MAX}
 
 
 # ---------- API keys ----------
@@ -286,7 +330,78 @@ class SpeechError(ValueError):
     pass
 
 
-def create_speech(text, lang=None, slow=None, source="web"):
+def find_voice(lang, voice_id):
+    return next((v for v in VOICES.get(lang, []) if v["id"].lower() == (voice_id or "").lower()), None)
+
+
+def resolve_voice(lang, requested=None):
+    """Pick the voice id for a message. `requested` may be a voice id or male/female (ชาย/หญิง)."""
+    options = VOICES.get(lang)
+    if not options:
+        return GOOGLE
+    default = get_settings().get(f"voice_{lang}", GOOGLE)
+    if not find_voice(lang, default):
+        default = GOOGLE
+    req = str(requested or "").strip()
+    if not req:
+        return default
+    gender = GENDER_WORDS.get(req.lower())
+    if gender:  # keep the chosen default if it already matches, else the first voice of that gender
+        if find_voice(lang, default)["gender"] == gender:
+            return default
+        return next(v["id"] for v in options if v["gender"] == gender)
+    voice = find_voice(lang, req)
+    if voice is None:
+        raise SpeechError(f"Unknown voice '{req}' for {LANGUAGES[lang]}.")
+    return voice["id"]
+
+
+def clamp_speed(speed):
+    return max(SPEED_MIN, min(SPEED_MAX, int(round(speed))))
+
+
+def parse_speed(value):
+    """API/MQTT "speed": number (%), e.g. 80 or "125". None when missing."""
+    if value is None or value == "":
+        return None
+    try:
+        return clamp_speed(float(str(value).strip().rstrip("%")))
+    except ValueError:
+        raise SpeechError(f"Speed must be a number from {SPEED_MIN} to {SPEED_MAX} (%).") from None
+
+
+def _google_tts(text, lang, speed, path):
+    """gTTS only has normal/slow, so other speeds are made with ffmpeg's atempo (pitch kept)."""
+    if speed == 100 or not FFMPEG:
+        gTTS(text=text, lang=lang, slow=speed < 85).save(path)
+        return
+    raw = path + ".raw.mp3"
+    gTTS(text=text, lang=lang).save(raw)
+    try:
+        subprocess.run([FFMPEG, "-y", "-loglevel", "error", "-i", raw, "-filter:a",
+                        f"atempo={speed / 100:.2f}", "-f", "mp3", "-q:a", "4", path],
+                       check=True, timeout=120, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    finally:
+        os.remove(raw)
+
+
+def synthesize(text, lang, speed, voice_id, path):
+    """Write an MP3 to `path` at `speed` % of normal.
+    Returns the voice id actually used (falls back to Google)."""
+    if voice_id != GOOGLE and edge_tts is not None:
+        try:
+            comm = edge_tts.Communicate(text, voice_id, rate=f"{speed - 100:+d}%")
+            asyncio.run(asyncio.wait_for(comm.save(path), EDGE_TIMEOUT))
+            if os.path.getsize(path) > 0:
+                return voice_id
+        except Exception as exc:  # network / service errors: still speak, with Google
+            app.logger.warning("Microsoft voice %s failed (%s); using Google", voice_id, exc)
+    _google_tts(text, lang, speed, path)
+    return GOOGLE
+
+
+def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=None):
     """Validate, synthesize, store, and queue playback. Returns the DB row."""
     s = get_settings()
     lang = lang or s["default_lang"]
@@ -299,18 +414,21 @@ def create_speech(text, lang=None, slow=None, source="web"):
     if lang not in LANGUAGES:
         raise SpeechError("Unsupported language.")
 
+    voice_id = resolve_voice(lang, voice)
+    speed = s["speech_speed"] if speed is None else speed
+    speed = clamp_speed(speed * SLOW_FACTOR if slow else speed)
     filename = f"{uuid.uuid4().hex}.mp3"
     try:
-        gTTS(text=text, lang=lang, slow=slow).save(os.path.join(AUDIO_DIR, filename))
+        used = synthesize(text, lang, speed, voice_id, os.path.join(AUDIO_DIR, filename))
     except Exception as exc:  # network errors, gTTS API errors
         app.logger.exception("TTS failed")
         raise SpeechError(f"Could not generate speech: {exc}") from exc
 
     db = get_db()
     cur = db.execute(
-        "INSERT INTO speeches (text, lang, slow, filename, created_at, source) "
-        "VALUES (?, ?, ?, ?, ?, ?)",
-        (text, lang, int(slow), filename, now_iso(), source),
+        "INSERT INTO speeches (text, lang, slow, filename, created_at, source, voice, speed) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (text, lang, int(slow), filename, now_iso(), source, "" if used == GOOGLE else used, speed),
     )
     db.commit()
     play_on_server(os.path.join(AUDIO_DIR, filename))
@@ -340,7 +458,8 @@ def handle_mqtt_payload(p):
             stop_playback()
             return "stop playback"
         if p["kind"] == "tts":
-            row = create_speech(p["text"], p["lang"], p["slow"], source="mqtt")
+            row = create_speech(p["text"], p["lang"], p["slow"], source="mqtt",
+                                voice=p.get("voice"), speed=parse_speed(p.get("speed")))
         else:
             row = create_link(p["url"], p["kind"], p["title"])
         return f"{row['kind']} #{row['id']}: {row['text'][:60]}"
@@ -349,9 +468,20 @@ def handle_mqtt_payload(p):
 mqtt_client = MqttSubscriber(handle_mqtt_payload, app.logger)
 
 
+def voice_label(row):
+    v = find_voice(row["lang"], row["voice"]) if row["voice"] else None
+    return f'{v["name"]} ({"Man" if v["gender"] == "male" else "Woman"})' if v else ""
+
+
 def kind_label(row):
-    return {"audio": "Audio link", "video": "Video link"}.get(
-        row["kind"], LANGUAGES.get(row["lang"], row["lang"]))
+    if row["kind"] != "tts":
+        return {"audio": "Audio link", "video": "Video link"}.get(row["kind"], row["kind"])
+    name = LANGUAGES.get(row["lang"], row["lang"])
+    vl = voice_label(row)
+    label = f"{name} · {vl}" if vl else name
+    if row["speed"] != 100 and not row["slow"]:  # slow ones already say "· slow"
+        label += f' · {row["speed"]}%'
+    return label
 
 
 def media_url(row, download=False):
@@ -371,6 +501,8 @@ def to_dict(row):
         "lang_name": kind_label(row),
         "kind": row["kind"],
         "slow": bool(row["slow"]),
+        "voice": row["voice"] or GOOGLE,
+        "speed": row["speed"],
         "source": row["source"],
         "created_at": row["created_at"],
         "audio_url": media_url(row),
@@ -462,12 +594,19 @@ def settings_page():
         try:
             volume = int(f.get("server_volume", 100))
             poll = int(f.get("poll_seconds", 2))
+            speed = int(f.get("speech_speed", 100))
         except ValueError:
-            volume, poll = -1, -1
+            volume, poll, speed = -1, -1, -1
+        if not SPEED_MIN <= speed <= SPEED_MAX:
+            errors.append(f"Speed must be between {SPEED_MIN}% and {SPEED_MAX}%.")
         if not 0 <= volume <= 100:
             errors.append("Volume must be between 0 and 100.")
         if not 1 <= poll <= 60:
             errors.append("Check interval must be between 1 and 60 seconds.")
+        voice_th = f.get("voice_th", GOOGLE)
+        voice_en = f.get("voice_en", GOOGLE)
+        if not (find_voice("th", voice_th) and find_voice("en", voice_en)):
+            errors.append("Unknown voice.")
         theme = f.get("theme", "system")
         if theme not in THEMES:
             errors.append("Unknown theme.")
@@ -505,6 +644,9 @@ def settings_page():
             save_settings({
                 "default_lang": lang,
                 "default_slow": f.get("default_slow") == "on",
+                "voice_th": voice_th,
+                "voice_en": voice_en,
+                "speech_speed": speed,
                 "play_on_server": f.get("play_on_server") == "on",
                 "server_volume": volume,
                 "poll_seconds": poll,
@@ -533,16 +675,46 @@ def player_stop():
 def test_sound():
     """Play a short phrase on the server speaker (not saved to history)."""
     lang = get_settings()["default_lang"]
-    phrase = TEST_PHRASES.get(lang, TEST_PHRASES["en"])
-    path = os.path.join(AUDIO_DIR, f"_test_{lang}.mp3")
+    if lang not in TEST_PHRASES:
+        lang = "en"
     try:
-        if not os.path.exists(path):
-            gTTS(text=phrase, lang=lang if lang in TEST_PHRASES else "en").save(path)
+        path = _sample_file(lang, resolve_voice(lang), get_settings()["speech_speed"])
     except Exception as exc:
         return jsonify(error=f"Could not generate test sound: {exc}"), 502
     if not play_on_server(path, force=True):
         return jsonify(error="ffplay is not installed on the server."), 500
     return jsonify(ok=True, message="Playing test sound on the server speaker.")
+
+
+def _sample_file(lang, voice_id, speed=100):
+    """Cached short test phrase for a voice and speed (not saved to history)."""
+    path = os.path.join(AUDIO_DIR, f"_sample_{lang}_{voice_id}_{speed}.mp3")
+    if not os.path.exists(path):
+        tmp = path + ".tmp"
+        if synthesize(TEST_PHRASES[lang], lang, speed, voice_id, tmp) != voice_id:
+            os.remove(tmp)
+            raise SpeechError("Microsoft voices are unreachable right now (check internet).")
+        os.replace(tmp, path)
+    return path
+
+
+@app.post("/settings/preview-voice")
+def preview_voice():
+    """Return a short sample of a voice for the browser to play (Settings page)."""
+    data = request.get_json(silent=True) or {}
+    lang, voice_id = data.get("lang"), data.get("voice")
+    if lang not in VOICES or not find_voice(lang, voice_id):
+        return jsonify(error="Unknown voice."), 400
+    try:
+        speed = parse_speed(data.get("speed")) or 100
+    except SpeechError as exc:
+        return jsonify(error=str(exc)), 400
+    speed = speed - speed % 5  # keep the sample cache small
+    try:
+        path = _sample_file(lang, find_voice(lang, voice_id)["id"], speed)
+    except Exception as exc:
+        return jsonify(error=f"Could not generate sample: {exc}"), 502
+    return jsonify(url=url_for("audio", filename=os.path.basename(path)))
 
 
 # ---------- Actions / API ----------
@@ -553,7 +725,9 @@ def _speak_json(source):
         slow = slow.lower() in ("1", "true", "on", "yes")
     try:
         row = create_speech(data.get("text"), data.get("lang"),
-                            None if slow is None else bool(slow), source=source)
+                            None if slow is None else bool(slow), source=source,
+                            voice=data.get("voice") or data.get("gender"),
+                            speed=parse_speed(data.get("speed")))
     except SpeechError as exc:
         return jsonify(error=str(exc)), 400
     return jsonify(to_dict(row)), 201
@@ -576,7 +750,9 @@ def speak():
 @app.post("/api/speak")
 @require_api_key
 def api_speak():
-    """For other programs. Header X-API-Key: <key>. Body: {"text": "...", "lang": "th", "slow": false}"""
+    """For other programs. Header X-API-Key: <key>.
+    Body: {"text": "...", "lang": "th", "slow": false, "voice": "male" | "female" | "<voice id>",
+           "speed": 50-200 (% of normal)}"""
     return _speak_json("api")
 
 
