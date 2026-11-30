@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import subprocess
 import threading
+import time
 import uuid
 from datetime import date, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version as pkg_version
@@ -26,10 +27,19 @@ except ImportError:  # app still works with Google only
 from mqtt_sub import MqttSubscriber
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "tts.db")
-AUDIO_DIR = os.path.join(BASE_DIR, "audio")
+DB_PATH = os.environ.get("APPMSN_DB", os.path.join(BASE_DIR, "tts.db"))
+AUDIO_DIR = os.environ.get("APPMSN_AUDIO", os.path.join(BASE_DIR, "audio"))
+SECRET_FILE = os.path.join(BASE_DIR, ".secret_key")
 MAX_TEXT_LEN = 5000
 HISTORY_PAGE_SIZE = 20
+REPEAT_MAX = 5           # play a message up to 5 times in a row on the server
+SCHEDULER_TICK = 15      # seconds between schedule checks
+WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+CHIMES = {"none": "None", "dingdong": "Ding-dong", "bell": "Bell (3 notes)", "beep": "Short beep"}
+# (frequency Hz, seconds) notes for each chime, generated once with ffmpeg
+CHIME_NOTES = {"dingdong": [(784, .45), (622, .8)],
+               "bell": [(523, .3), (659, .3), (784, .7)],
+               "beep": [(1000, .25)]}
 
 LANGUAGES = {
     "th": "Thai",
@@ -87,6 +97,11 @@ DEFAULT_SETTINGS = {
     "server_volume": 100,       # 0-100, passed to ffplay
     "poll_seconds": 2,          # how often browsers check for new messages
     "theme": "system",          # light | warm | dark | system
+    "chime": "none",            # sound played on the server before each spoken message (CHIMES)
+    "quiet_enabled": False,     # don't play on the server between quiet_start and quiet_end
+    "quiet_start": "22:00",
+    "quiet_end": "07:00",
+    "retention_days": 0,        # delete messages (and MP3s) older than this; 0 = keep forever
     # MQTT / MQTTS subscriber (see mqtt_sub.py for payload formats)
     "mqtt_enabled": False,
     "mqtt_host": "",
@@ -100,7 +115,7 @@ DEFAULT_SETTINGS = {
     "mqtt_qos": 1,
     "mqtt_client_id": "",
 }
-SOURCES = {"web": "Web", "api": "API", "mqtt": "MQTT"}
+SOURCES = {"web": "Web", "api": "API", "mqtt": "MQTT", "schedule": "Schedule", "phrase": "Phrase"}
 THEMES = {"light": "Light", "warm": "Warm", "dark": "Dark", "system": "System"}
 
 try:
@@ -108,8 +123,30 @@ try:
 except PackageNotFoundError:
     GTTS_VERSION = "unknown"
 
+
+def _secret_key():
+    """SECRET_KEY env, else a random key kept in .secret_key (survives restarts)."""
+    if os.environ.get("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    try:
+        with open(SECRET_FILE) as f:
+            key = f.read().strip()
+        if key:
+            return key
+    except OSError:
+        pass
+    key = secrets.token_hex(32)
+    try:
+        with open(SECRET_FILE, "w") as f:
+            f.write(key)
+        os.chmod(SECRET_FILE, 0o600)
+    except OSError:
+        pass
+    return key
+
+
 app = Flask(__name__)
-app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-change-me")
+app.config["SECRET_KEY"] = _secret_key()
 os.makedirs(AUDIO_DIR, exist_ok=True)
 
 
@@ -172,6 +209,32 @@ def init_db():
                    value TEXT NOT NULL
                )"""
         )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS phrases (
+                   id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                   label      TEXT    NOT NULL,
+                   text       TEXT    NOT NULL,
+                   lang       TEXT    NOT NULL,
+                   voice      TEXT    NOT NULL DEFAULT '',
+                   repeat     INTEGER NOT NULL DEFAULT 1,
+                   created_at TEXT    NOT NULL
+               )"""
+        )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS schedules (
+                   id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                   text       TEXT    NOT NULL,
+                   lang       TEXT    NOT NULL,
+                   voice      TEXT    NOT NULL DEFAULT '',
+                   repeat     INTEGER NOT NULL DEFAULT 1,
+                   time       TEXT    NOT NULL,          -- HH:MM
+                   days       TEXT    NOT NULL DEFAULT '0123456',  -- weekdays, Monday = 0
+                   on_date    TEXT,                      -- YYYY-MM-DD = one time only
+                   enabled    INTEGER NOT NULL DEFAULT 1,
+                   last_run   TEXT,                      -- YYYY-MM-DD HH:MM
+                   created_at TEXT    NOT NULL
+               )"""
+        )
 
 
 def now_iso():
@@ -214,7 +277,8 @@ def inject_globals():
     return {"settings": get_settings(), "languages": LANGUAGES, "themes": THEMES,
             "sources": SOURCES, "last_id": last_id, "voices": VOICES,
             "edge_ok": edge_tts is not None, "speed_levels": SPEED_LEVELS,
-            "speed_min": SPEED_MIN, "speed_max": SPEED_MAX}
+            "speed_min": SPEED_MIN, "speed_max": SPEED_MAX, "chimes": CHIMES,
+            "weekdays": WEEKDAYS, "repeat_max": REPEAT_MAX}
 
 
 # ---------- API keys ----------
@@ -298,18 +362,74 @@ def _player_worker():
             _play_queue.task_done()
 
 
-def play_on_server(target, kind="tts", force=False):
-    """Queue a file path or http(s) link for the server speaker/screen. Returns True if queued."""
+def parse_hhmm(value):
+    """'7:05' -> '07:05'. Raises ValueError."""
+    t = datetime.strptime(str(value).strip(), "%H:%M")
+    return t.strftime("%H:%M")
+
+
+def in_quiet_hours(s, now=None):
+    if not s["quiet_enabled"]:
+        return False
+    hm = (now or datetime.now()).strftime("%H:%M")
+    start, end = s["quiet_start"], s["quiet_end"]
+    if start == end:
+        return False
+    if start < end:                       # e.g. 12:00-13:00
+        return start <= hm < end
+    return hm >= start or hm < end        # crosses midnight, e.g. 22:00-07:00
+
+
+def chime_file(name):
+    """MP3 for a chime (made once with ffmpeg). None if 'none' or ffmpeg is missing."""
+    notes = CHIME_NOTES.get(name)
+    if not notes or not FFMPEG:
+        return None
+    path = os.path.join(AUDIO_DIR, f"_chime_{name}.mp3")
+    if os.path.exists(path):
+        return path
+    args, labels = [FFMPEG, "-y", "-loglevel", "error"], ""
+    for i, (freq, dur) in enumerate(notes):
+        args += ["-f", "lavfi", "-i", f"sine=frequency={freq}:duration={dur}"]
+    parts = "".join(f"[{i}]afade=t=in:d=0.02,afade=t=out:st={dur * .4:.2f}:d={dur * .6:.2f}[n{i}];"
+                    for i, (_f, dur) in enumerate(notes))
+    labels = "".join(f"[n{i}]" for i in range(len(notes)))
+    args += ["-filter_complex", f"{parts}{labels}concat=n={len(notes)}:v=0:a=1,volume=0.6",
+             "-q:a", "4", path + ".tmp.mp3"]
+    try:
+        subprocess.run(args, check=True, timeout=30, stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        os.replace(path + ".tmp.mp3", path)
+    except Exception:
+        app.logger.exception("Could not make chime %s", name)
+        return None
+    return path
+
+
+def play_on_server(target, kind="tts", force=False, repeat=1, chime=None):
+    """Queue a file path or http(s) link for the server speaker/screen. Returns True if queued.
+    Spoken messages get the chosen chime first; `repeat` plays it several times."""
     s = get_settings()
     if not (s["play_on_server"] or force) or not FFPLAY:
+        return False
+    if not force and in_quiet_hours(s):
         return False
     global _player_started
     with _player_lock:
         if not _player_started:
             threading.Thread(target=_player_worker, daemon=True).start()
             _player_started = True
-    _play_queue.put((kind, target, s["server_volume"]))
+    chime_path = chime_file(s["chime"] if chime is None else chime) if kind == "tts" else None
+    for _ in range(max(1, min(REPEAT_MAX, repeat))):
+        if chime_path:
+            _play_queue.put(("tts", chime_path, s["server_volume"]))
+        _play_queue.put((kind, target, s["server_volume"]))
     return True
+
+
+def player_status():
+    proc = _current_proc
+    return {"playing": proc is not None and proc.poll() is None, "queued": _play_queue.qsize()}
 
 
 def stop_playback():
@@ -401,7 +521,20 @@ def synthesize(text, lang, speed, voice_id, path):
     return GOOGLE
 
 
-def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=None):
+def parse_repeat(value):
+    """API/MQTT "repeat": 1-REPEAT_MAX (how many times the server plays it)."""
+    if value is None or value == "":
+        return 1
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise SpeechError(f"Repeat must be a number from 1 to {REPEAT_MAX}.") from None
+    if not 1 <= n <= REPEAT_MAX:
+        raise SpeechError(f"Repeat must be a number from 1 to {REPEAT_MAX}.")
+    return n
+
+
+def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=None, repeat=1):
     """Validate, synthesize, store, and queue playback. Returns the DB row."""
     s = get_settings()
     lang = lang or s["default_lang"]
@@ -431,7 +564,7 @@ def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=No
         (text, lang, int(slow), filename, now_iso(), source, "" if used == GOOGLE else used, speed),
     )
     db.commit()
-    play_on_server(os.path.join(AUDIO_DIR, filename))
+    play_on_server(os.path.join(AUDIO_DIR, filename), repeat=repeat)
     return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone()
 
 
@@ -459,7 +592,8 @@ def handle_mqtt_payload(p):
             return "stop playback"
         if p["kind"] == "tts":
             row = create_speech(p["text"], p["lang"], p["slow"], source="mqtt",
-                                voice=p.get("voice"), speed=parse_speed(p.get("speed")))
+                                voice=p.get("voice"), speed=parse_speed(p.get("speed")),
+                                repeat=parse_repeat(p.get("repeat")))
         else:
             row = create_link(p["url"], p["kind"], p["title"])
         return f"{row['kind']} #{row['id']}: {row['text'][:60]}"
@@ -508,6 +642,7 @@ def to_dict(row):
         "audio_url": media_url(row),
         "download_url": media_url(row, download=True),
         "delete_url": url_for("delete", speech_id=row["id"]),
+        "replay_url": url_for("replay", speech_id=row["id"]),
     }
 
 
@@ -538,9 +673,13 @@ def get_stats():
 # ---------- Pages ----------
 @app.route("/")
 def index():
-    recent = get_db().execute("SELECT * FROM speeches ORDER BY id DESC LIMIT 10").fetchall()
-    return render_template("dashboard.html", page="dashboard", speeches=recent,
-                           stats=get_stats(), ffplay_ok=bool(FFPLAY))
+    db = get_db()
+    recent = db.execute("SELECT * FROM speeches ORDER BY id DESC LIMIT 10").fetchall()
+    phrases = db.execute("SELECT * FROM phrases ORDER BY label COLLATE NOCASE").fetchall()
+    upcoming = upcoming_schedules(db.execute("SELECT * FROM schedules WHERE enabled = 1").fetchall())
+    return render_template("dashboard.html", page="dashboard", speeches=recent, phrases=phrases,
+                           upcoming=upcoming[:5], stats=get_stats(), ffplay_ok=bool(FFPLAY),
+                           quiet_now=in_quiet_hours(get_settings()))
 
 
 @app.route("/history")
@@ -610,6 +749,21 @@ def settings_page():
         theme = f.get("theme", "system")
         if theme not in THEMES:
             errors.append("Unknown theme.")
+        chime = f.get("chime", "none")
+        if chime not in CHIMES:
+            errors.append("Unknown chime.")
+        try:
+            quiet_start = parse_hhmm(f.get("quiet_start", "22:00"))
+            quiet_end = parse_hhmm(f.get("quiet_end", "07:00"))
+        except ValueError:
+            errors.append("Quiet hours must be times like 22:00.")
+            quiet_start = quiet_end = "00:00"
+        try:
+            retention = int(f.get("retention_days", 0) or 0)
+        except ValueError:
+            retention = -1
+        if not 0 <= retention <= 3650:
+            errors.append("Keep messages: 0 (forever) to 3650 days.")
         cur = get_settings()
         mqtt = {
             "mqtt_enabled": f.get("mqtt_enabled") == "on",
@@ -651,6 +805,11 @@ def settings_page():
                 "server_volume": volume,
                 "poll_seconds": poll,
                 "theme": theme,
+                "chime": chime,
+                "quiet_enabled": f.get("quiet_enabled") == "on",
+                "quiet_start": quiet_start,
+                "quiet_end": quiet_end,
+                "retention_days": retention,
                 **mqtt,
             })
             mqtt_client.reconfigure(get_settings())
@@ -717,6 +876,279 @@ def preview_voice():
     return jsonify(url=url_for("audio", filename=os.path.basename(path)))
 
 
+@app.post("/settings/test-chime")
+def test_chime():
+    name = (request.get_json(silent=True) or {}).get("chime", "")
+    path = chime_file(name)
+    if path is None:
+        return jsonify(error="Pick a chime (ffmpeg is needed to make it)."), 400
+    return jsonify(url=url_for("audio", filename=os.path.basename(path)))
+
+
+# ---------- Phrases (one-click messages) ----------
+def _form_message(f):
+    """Shared validation for phrase and schedule forms. Returns (values, errors)."""
+    errors = []
+    text = (f.get("text") or "").strip()
+    lang = f.get("lang") or "th"
+    voice = (f.get("voice") or "").strip()
+    if not text:
+        errors.append("Please enter the message text.")
+    elif len(text) > MAX_TEXT_LEN:
+        errors.append(f"Text too long (max {MAX_TEXT_LEN} characters).")
+    if lang not in LANGUAGES:
+        errors.append("Unsupported language.")
+    elif voice and voice not in ("male", "female") and not find_voice(lang, voice):
+        errors.append("Unknown voice for this language.")
+    try:
+        repeat = parse_repeat(f.get("repeat"))
+    except SpeechError as exc:
+        errors.append(str(exc))
+        repeat = 1
+    return {"text": text, "lang": lang, "voice": voice, "repeat": repeat}, errors
+
+
+@app.route("/phrases", methods=["GET", "POST"])
+def phrases():
+    db = get_db()
+    if request.method == "POST":
+        v, errors = _form_message(request.form)
+        label = (request.form.get("label") or "").strip()[:60] or v["text"][:40]
+        if errors:
+            for e in errors:
+                flash(e, "error")
+        else:
+            db.execute("INSERT INTO phrases (label, text, lang, voice, repeat, created_at) "
+                       "VALUES (?, ?, ?, ?, ?, ?)",
+                       (label, v["text"], v["lang"], v["voice"], v["repeat"], now_iso()))
+            db.commit()
+            flash("Phrase saved.", "success")
+        return redirect(url_for("phrases"))
+    rows = db.execute("SELECT * FROM phrases ORDER BY label COLLATE NOCASE").fetchall()
+    return render_template("phrases.html", page="phrases", phrases=rows)
+
+
+@app.post("/phrases/<int:phrase_id>/speak")
+def phrase_speak(phrase_id):
+    p = get_db().execute("SELECT * FROM phrases WHERE id = ?", (phrase_id,)).fetchone()
+    if p is None:
+        return jsonify(error="Phrase not found."), 404
+    try:
+        row = create_speech(p["text"], p["lang"], source="phrase",
+                            voice=p["voice"] or None, repeat=p["repeat"])
+    except SpeechError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(to_dict(row)), 201
+
+
+@app.post("/phrases/<int:phrase_id>/delete")
+def phrase_delete(phrase_id):
+    db = get_db()
+    db.execute("DELETE FROM phrases WHERE id = ?", (phrase_id,))
+    db.commit()
+    flash("Phrase deleted.", "success")
+    return redirect(url_for("phrases"))
+
+
+# ---------- Schedules (timed announcements) ----------
+def schedule_is_due(sch, now):
+    """True when schedule row `sch` should run at minute `now` (and hasn't run this minute)."""
+    if not sch["enabled"] or sch["time"] != now.strftime("%H:%M"):
+        return False
+    if sch["last_run"] == now.strftime("%Y-%m-%d %H:%M"):
+        return False
+    if sch["on_date"]:
+        return sch["on_date"] == now.strftime("%Y-%m-%d")
+    return str(now.weekday()) in sch["days"]
+
+
+def next_run(sch, now=None):
+    """Next datetime the schedule fires, or None (one-time date passed / no days)."""
+    now = (now or datetime.now()).replace(second=0, microsecond=0)
+    hh, mm = map(int, sch["time"].split(":"))
+    if sch["on_date"]:
+        when = datetime.strptime(sch["on_date"], "%Y-%m-%d").replace(hour=hh, minute=mm)
+        return when if when >= now else None
+    for add in range(8):
+        when = (now + timedelta(days=add)).replace(hour=hh, minute=mm)
+        if when >= now and str(when.weekday()) in sch["days"]:
+            return when
+    return None
+
+
+def upcoming_schedules(rows):
+    items = [(next_run(r), r) for r in rows if r["enabled"]]
+    return sorted([(w, r) for w, r in items if w], key=lambda x: x[0])
+
+
+def days_label(sch):
+    if sch["on_date"]:
+        return f'Once on {sch["on_date"]}'
+    d = sch["days"]
+    if d == "0123456":
+        return "Every day"
+    if d == "01234":
+        return "Mon–Fri"
+    if d == "56":
+        return "Sat–Sun"
+    return ", ".join(WEEKDAYS[int(c)] for c in d) or "No days"
+
+
+app.jinja_env.globals.update(days_label=days_label, next_run=next_run)
+
+
+def run_schedule(sch):
+    return create_speech(sch["text"], sch["lang"], source="schedule",
+                         voice=sch["voice"] or None, repeat=sch["repeat"])
+
+
+@app.route("/schedule", methods=["GET", "POST"])
+def schedule():
+    db = get_db()
+    if request.method == "POST":
+        f = request.form
+        v, errors = _form_message(f)
+        try:
+            at = parse_hhmm(f.get("time", ""))
+        except ValueError:
+            errors.append("Time must look like 08:30.")
+            at = ""
+        on_date = None
+        if f.get("mode") == "once":
+            try:
+                on_date = datetime.strptime(f.get("on_date", ""), "%Y-%m-%d").strftime("%Y-%m-%d")
+            except ValueError:
+                errors.append("Pick a date for a one-time announcement.")
+            days = "0123456"
+        else:
+            days = "".join(sorted({d for d in f.getlist("days") if d in "0123456" and len(d) == 1}))
+            if not days:
+                errors.append("Pick at least one day.")
+        if errors:
+            for e in errors:
+                flash(e, "error")
+        else:
+            db.execute("INSERT INTO schedules (text, lang, voice, repeat, time, days, on_date, "
+                       "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                       (v["text"], v["lang"], v["voice"], v["repeat"], at, days, on_date, now_iso()))
+            db.commit()
+            flash("Announcement scheduled.", "success")
+        return redirect(url_for("schedule"))
+    rows = db.execute("SELECT * FROM schedules ORDER BY enabled DESC, time").fetchall()
+    return render_template("schedule.html", page="schedule", schedules=rows,
+                           today=date.today().isoformat(), now_hm=datetime.now().strftime("%H:%M"))
+
+
+@app.post("/schedule/<int:sch_id>/toggle")
+def schedule_toggle(sch_id):
+    db = get_db()
+    db.execute("UPDATE schedules SET enabled = 1 - enabled WHERE id = ?", (sch_id,))
+    db.commit()
+    return redirect(url_for("schedule"))
+
+
+@app.post("/schedule/<int:sch_id>/run")
+def schedule_run(sch_id):
+    sch = get_db().execute("SELECT * FROM schedules WHERE id = ?", (sch_id,)).fetchone()
+    if sch is None:
+        return jsonify(error="Schedule not found."), 404
+    try:
+        row = run_schedule(sch)
+    except SpeechError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(to_dict(row)), 201
+
+
+@app.post("/schedule/<int:sch_id>/delete")
+def schedule_delete(sch_id):
+    db = get_db()
+    db.execute("DELETE FROM schedules WHERE id = ?", (sch_id,))
+    db.commit()
+    flash("Schedule deleted.", "success")
+    return redirect(url_for("schedule"))
+
+
+def cleanup_old(db, days):
+    """Delete messages older than `days` days and their MP3 files. Returns the count."""
+    if days <= 0:
+        return 0
+    cutoff = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+    rows = db.execute("SELECT id, filename, kind FROM speeches WHERE created_at < ?",
+                      (cutoff,)).fetchall()
+    for r in rows:
+        if r["kind"] == "tts":
+            try:
+                os.remove(os.path.join(AUDIO_DIR, r["filename"]))
+            except OSError:
+                pass
+    db.execute("DELETE FROM speeches WHERE created_at < ?", (cutoff,))
+    db.commit()
+    return len(rows)
+
+
+def scheduler_tick(now=None):
+    """Run due schedules; once an hour, clean up old messages. Safe to call any time."""
+    now = now or datetime.now()
+    with app.app_context():
+        db = get_db()
+        for sch in db.execute("SELECT * FROM schedules WHERE enabled = 1").fetchall():
+            if not schedule_is_due(sch, now):
+                continue
+            db.execute("UPDATE schedules SET last_run = ?, enabled = ? WHERE id = ?",
+                       (now.strftime("%Y-%m-%d %H:%M"), 0 if sch["on_date"] else 1, sch["id"]))
+            db.commit()
+            try:
+                run_schedule(sch)
+            except Exception:
+                app.logger.exception("Scheduled announcement #%s failed", sch["id"])
+        if now.minute == 0 and now.second < SCHEDULER_TICK:
+            n = cleanup_old(db, get_settings()["retention_days"])
+            if n:
+                app.logger.info("Cleanup: deleted %d old messages", n)
+
+
+def _scheduler_loop():
+    while True:
+        try:
+            scheduler_tick()
+        except Exception:
+            app.logger.exception("Scheduler tick failed")
+        time.sleep(SCHEDULER_TICK - time.time() % SCHEDULER_TICK)
+
+
+def start_scheduler():
+    threading.Thread(target=_scheduler_loop, daemon=True, name="scheduler").start()
+
+
+@app.post("/player/replay/<int:speech_id>")
+def replay(speech_id):
+    """Play a saved message again on the server speaker/screen."""
+    row = get_db().execute("SELECT * FROM speeches WHERE id = ?", (speech_id,)).fetchone()
+    if row is None:
+        return jsonify(error="Message not found."), 404
+    target = row["url"] if row["kind"] != "tts" else os.path.join(AUDIO_DIR, row["filename"])
+    if row["kind"] == "tts" and not os.path.exists(target):
+        return jsonify(error="The audio file is gone."), 410
+    if not play_on_server(target, kind=row["kind"], force=True):
+        return jsonify(error="ffplay is not installed on the server."), 500
+    return jsonify(ok=True, message="Playing on the server.")
+
+
+@app.get("/api/player")
+def api_player():
+    return jsonify(player_status())
+
+
+@app.get("/api/health")
+def api_health():
+    s = get_settings()
+    disk = shutil.disk_usage(AUDIO_DIR)
+    get_db().execute("SELECT 1").fetchone()
+    return jsonify(ok=True, player=player_status(), mqtt=mqtt_client.status["state"],
+                   ffplay=bool(FFPLAY), ffmpeg=bool(FFMPEG), microsoft_voices=edge_tts is not None,
+                   quiet_now=in_quiet_hours(s), disk_free_mb=disk.free // 2**20)
+
+
 # ---------- Actions / API ----------
 def _speak_json(source):
     data = request.get_json(silent=True) or request.form
@@ -727,7 +1159,8 @@ def _speak_json(source):
         row = create_speech(data.get("text"), data.get("lang"),
                             None if slow is None else bool(slow), source=source,
                             voice=data.get("voice") or data.get("gender"),
-                            speed=parse_speed(data.get("speed")))
+                            speed=parse_speed(data.get("speed")),
+                            repeat=parse_repeat(data.get("repeat")))
     except SpeechError as exc:
         return jsonify(error=str(exc)), 400
     return jsonify(to_dict(row)), 201
@@ -740,7 +1173,8 @@ def speak():
         return _speak_json("web")
     try:
         create_speech(request.form.get("text"), request.form.get("lang"),
-                      request.form.get("slow") == "on")
+                      request.form.get("slow") == "on", voice=request.form.get("voice") or None,
+                      repeat=parse_repeat(request.form.get("repeat")))
         flash("Speech generated!", "success")
     except SpeechError as exc:
         flash(str(exc), "error")
@@ -752,7 +1186,7 @@ def speak():
 def api_speak():
     """For other programs. Header X-API-Key: <key>.
     Body: {"text": "...", "lang": "th", "slow": false, "voice": "male" | "female" | "<voice id>",
-           "speed": 50-200 (% of normal)}"""
+           "speed": 50-200 (% of normal), "repeat": 1-5}"""
     return _speak_json("api")
 
 
@@ -776,11 +1210,11 @@ def audio(filename):
 @app.post("/delete/<int:speech_id>")
 def delete(speech_id):
     db = get_db()
-    row = db.execute("SELECT filename FROM speeches WHERE id = ?", (speech_id,)).fetchone()
+    row = db.execute("SELECT filename, kind FROM speeches WHERE id = ?", (speech_id,)).fetchone()
     if row is None:
         abort(404)
     path = os.path.join(AUDIO_DIR, row["filename"])
-    if os.path.exists(path):
+    if row["kind"] == "tts" and os.path.exists(path):
         os.remove(path)
     db.execute("DELETE FROM speeches WHERE id = ?", (speech_id,))
     db.commit()
@@ -824,18 +1258,19 @@ def revoke_key_cmd(key_id):
 
 init_db()
 
-def start_mqtt():
+def start_background():
     with app.app_context():
         mqtt_client.reconfigure(get_settings())
+    start_scheduler()
 
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 80))
     if os.environ.get("FLASK_DEBUG") == "1":  # dev only: auto-reload + debugger
         if os.environ.get("WERKZEUG_RUN_MAIN") == "true":  # only in the reloader's child
-            start_mqtt()
+            start_background()
         app.run(host="0.0.0.0", port=port, debug=True)
     else:
         from waitress import serve  # production server, low memory on the Pi
-        start_mqtt()
+        start_background()
         serve(app, host="0.0.0.0", port=port, threads=4)

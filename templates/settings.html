@@ -94,6 +94,24 @@
         <output>{{ settings.server_volume }}</output>
       </div>
       <div class="form-row">
+        <div class="lbl"><b>Chime</b><small>Played before every spoken message (not before audio/video links)</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <select name="chime" id="chime">
+            {% for key, label in chimes.items() %}<option value="{{ key }}" {{ 'selected' if settings.chime == key }}>{{ label }}</option>{% endfor %}
+          </select>
+          <button class="btn" type="button" id="previewChime" title="Play the chime in this browser">{{ icon('speaker-on') }} Preview</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Quiet hours</b><small>Messages are still saved, just not played on the server. "Stop", "Replay" and "Play test" still work.</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <input type="time" name="quiet_start" value="{{ settings.quiet_start }}" aria-label="Quiet from">
+          <span class="muted">to</span>
+          <input type="time" name="quiet_end" value="{{ settings.quiet_end }}" aria-label="Quiet until">
+          <label class="switch"><input type="checkbox" name="quiet_enabled" {{ 'checked' if settings.quiet_enabled }}><span></span></label>
+        </div>
+      </div>
+      <div class="form-row">
         <div class="lbl"><b>Test speaker</b><small>Plays a short phrase on the server, not saved to history</small></div>
         <button class="btn" type="button" id="testSound" {{ 'disabled' if not ffplay_ok }}>{{ icon('speaker-on') }} Play test</button>
       </div>
@@ -166,6 +184,19 @@
   </div>
 
   <div class="section">
+    <h2 class="section-title">Storage</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>Keep messages for</b><small>Older messages and their MP3 files are deleted automatically (checked every hour). 0 = keep forever.</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <input type="number" name="retention_days" min="0" max="3650" value="{{ settings.retention_days }}" style="width:80px">
+          <span class="muted">days</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
     <h2 class="section-title">Browser</h2>
     <div class="panel form-group">
       <div class="form-row">
@@ -219,6 +250,17 @@
     } catch { Speak.toast('Could not play the sample.', 'error'); }
     finally { b.disabled = false; }
   }));
+  document.getElementById('previewChime').addEventListener('click', async () => {
+    try {
+      const r = await fetch('{{ url_for('test_chime') }}', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chime: document.getElementById('chime').value }),
+      });
+      const d = await r.json();
+      if (!r.ok) { Speak.toast(d.error, 'error'); return; }
+      previewAudio?.pause(); previewAudio = new Audio(d.url); await previewAudio.play();
+    } catch { Speak.toast('Could not play the chime.', 'error'); }
+  });
   document.getElementById('stopPlayer').addEventListener('click', async () => {
     try {
       const r = await fetch('{{ url_for('player_stop') }}', { method: 'POST' });

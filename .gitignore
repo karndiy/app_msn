@@ -5,3 +5,5 @@ audio/
 voices/*.onnx
 *.log
 tts.db-*
+.secret_key
+.pytest_cache/

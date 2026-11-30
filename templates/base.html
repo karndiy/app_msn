@@ -23,6 +23,9 @@
       <div class="nav-label">Overview</div>
       <a href="{{ url_for('index') }}" class="{{ 'active' if page == 'dashboard' }}">{{ icon('dashboard') }} Dashboard</a>
       <a href="{{ url_for('history') }}" class="{{ 'active' if page == 'history' }}">{{ icon('history') }} History</a>
+      <div class="nav-label">Announce</div>
+      <a href="{{ url_for('phrases') }}" class="{{ 'active' if page == 'phrases' }}">{{ icon('bolt') }} Quick phrases</a>
+      <a href="{{ url_for('schedule') }}" class="{{ 'active' if page == 'schedule' }}">{{ icon('clock') }} Schedule</a>
       <div class="nav-label">Configure</div>
       <a href="{{ url_for('keys') }}" class="{{ 'active' if page == 'keys' }}">{{ icon('key') }} API Keys</a>
       <a href="{{ url_for('settings_page') }}" class="{{ 'active' if page == 'settings' }}">{{ icon('settings') }} Settings</a>
@@ -31,6 +34,7 @@
     <div class="sidebar-foot">
       <span class="dot {{ '' if settings.play_on_server else 'off' }}"></span>
       Server speaker {{ 'on' if settings.play_on_server else 'off' }}
+      <span id="playerState" class="muted" data-url="{{ url_for('api_player') }}"></span>
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
@@ -41,6 +45,9 @@
       <h1>{% block heading %}{% endblock %}</h1>
       <div class="spacer"></div>
       {% block toolbar %}{% endblock %}
+      <button class="btn" id="stopBtn" type="button" data-url="{{ url_for('player_stop') }}" title="Stop playback on the server and clear the queue">
+        {{ icon('stop') }}<span class="hide-sm">Stop</span>
+      </button>
       <button class="btn" id="autoBtn" type="button" title="Auto-play new messages in this browser">
         <span class="ic-on" hidden>{{ icon('speaker-on') }}</span><span class="ic-off">{{ icon('speaker-off') }}</span>
         <span class="hide-sm">Auto-play</span>

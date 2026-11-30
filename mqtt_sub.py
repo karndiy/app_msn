@@ -7,6 +7,7 @@ Payload formats accepted on the subscribed topic:
                         voice (optional, th/en): male | female | ชาย | หญิง | a voice id
                         such as th-TH-NiwatNeural; default = voice chosen in Settings
                         speed (optional): 50-200 = % of normal; default = Settings speed
+                        repeat (optional): 1-5 = times the server plays it
   JSON link             {"url": "https://host/clip.mp4", "type": "video", "title": "Clip"}
   JSON stop             {"type": "stop"}                    -> stop playback, clear queue
 "type" may also be sent as "mode"; values: tts | audio | video | stop.
@@ -77,7 +78,8 @@ def parse_payload(raw: bytes) -> dict:
         slow = slow.lower() in ("1", "true", "on", "yes")
     return {"kind": "tts", "text": data.get("text") or "", "lang": data.get("lang"),
             "slow": None if slow is None else bool(slow),
-            "voice": data.get("voice") or data.get("gender"), "speed": data.get("speed")}
+            "voice": data.get("voice") or data.get("gender"), "speed": data.get("speed"),
+            "repeat": data.get("repeat")}
 
 
 class MqttSubscriber:

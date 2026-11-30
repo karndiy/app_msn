@@ -11,6 +11,7 @@ const Speak = (() => {
     play: '<svg class="i" viewBox="0 0 24 24"><path d="M8 5.5v13a1 1 0 0 0 1.5.9l10.4-6.5a1 1 0 0 0 0-1.8L9.5 4.6A1 1 0 0 0 8 5.5z"/></svg>',
     pause: '<svg class="i" viewBox="0 0 24 24"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>',
     download: '<svg class="i" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
+    replay: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="m10 9 5 3-5 3z"/></svg>',
     trash: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></svg>',
   };
   const esc = (s) => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
@@ -120,7 +121,7 @@ const Speak = (() => {
     li.dataset.id = s.id;
     li.dataset.audio = s.audio_url;
     li.dataset.kind = s.kind || 'tts';
-    const SRC = { api: 'API', mqtt: 'MQTT' };
+    const SRC = { api: 'API', mqtt: 'MQTT', schedule: 'Schedule', phrase: 'Phrase' };
     const link = s.kind && s.kind !== 'tts';
     li.innerHTML = `
       <button class="play" type="button" title="Play" aria-label="Play">${ICONS.play}</button>
@@ -134,6 +135,7 @@ const Speak = (() => {
         <div class="progress"><i></i></div>
       </div>
       <div class="row-actions">
+        <button class="btn ghost icon sm" type="button" data-replay="${esc(s.replay_url)}" title="Play again on the server speaker">${ICONS.replay}</button>
         <a class="btn ghost icon sm" href="${esc(s.download_url)}" title="${link ? 'Open link' : 'Download MP3'}"${link ? ' target="_blank" rel="noopener"' : ''}>${ICONS.download}</a>
         <form method="post" action="${s.delete_url}" data-confirm="Delete this message?">
           <input type="hidden" name="next" value="${esc(location.pathname + location.search)}">
@@ -197,7 +199,8 @@ const Speak = (() => {
         const r = await fetch(form.action, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: text.value, lang: $('#lang').value, slow: $('#slow').checked }),
+          body: JSON.stringify({ text: text.value, lang: $('#lang').value, slow: $('#slow').checked,
+                                 voice: $('#voice').value, repeat: $('#repeat').value }),
         });
         const data = await r.json();
         if (!r.ok) { toast(data.error || 'Failed', 'error'); return; }
@@ -210,6 +213,48 @@ const Speak = (() => {
       }
     });
   }
+
+  // ---------- Buttons that POST and report: phrases, run-now, replay, stop ----------
+  async function post(url) {
+    const r = await fetch(url, { method: 'POST' });
+    let data = {};
+    try { data = await r.json(); } catch {}
+    return { ok: r.ok, data };
+  }
+  document.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-phrase], [data-replay], #stopBtn');
+    if (!btn || btn.disabled) return;
+    btn.disabled = true;
+    try {
+      if (btn.dataset.phrase) {
+        const { ok, data } = await post(btn.dataset.phrase);
+        if (!ok) { toast(data.error || 'Failed', 'error'); return; }
+        addSpeeches([data], { fromSelf: true });
+        toast(`Speaking: ${data.text.slice(0, 60)}`, 'success');
+      } else {
+        const { ok, data } = await post(btn.dataset.replay || btn.dataset.url);
+        toast(data.message || data.error || (ok ? 'Done' : 'Failed'), ok ? 'success' : 'error');
+        if (!btn.dataset.replay) { queue.length = 0; stop(); }
+      }
+    } catch {
+      toast('Could not reach the server.', 'error');
+    } finally {
+      btn.disabled = false;
+      refreshPlayer();
+    }
+  });
+
+  // ---------- Server player state (sidebar) ----------
+  const playerState = $('#playerState');
+  async function refreshPlayer() {
+    if (!playerState) return;
+    try {
+      const p = await (await fetch(playerState.dataset.url)).json();
+      playerState.textContent = p.playing ? `· playing${p.queued ? ` (+${p.queued})` : ''}` : '';
+    } catch {}
+  }
+  refreshPlayer();
+  setInterval(refreshPlayer, Math.max(POLL_MS, 3000));
 
   return { toast, isAuto: () => auto };
 })();
