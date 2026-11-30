@@ -1,130 +1,131 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon %}
-{% block title %}API Keys{% endblock %}
-{% block heading %}API Keys{% endblock %}
+{% block title %}{{ _('API Keys') }}{% endblock %}
+{% block heading %}{{ _('API Keys') }}{% endblock %}
 {% block content %}
 <div class="section">
-  <h2 class="section-title">Speech engine</h2>
+  <h2 class="section-title">{{ _('Speech engine') }}</h2>
   <div class="panel form-group">
-    <div class="form-row"><div class="lbl"><b>Library</b><small>Python package that turns text into MP3</small></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Library') }}</b><small>{{ _('Python package that turns text into MP3') }}</small></div>
       <span class="muted">gTTS {{ gtts_version }}</span></div>
-    <div class="form-row"><div class="lbl"><b>Voice source</b><small>Text is sent over the internet; Google returns the audio</small></div>
-      <span class="muted">Google Translate speech</span></div>
-    <div class="form-row"><div class="lbl"><b>Model / voice</b><small>Chosen by Google per language; can change without notice</small></div>
-      <span class="muted">Not selectable · no model number</span></div>
-    <div class="form-row"><div class="lbl"><b>Library license</b><small>Free, including commercial use; keep the copyright notice</small></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Voice source') }}</b><small>{{ _('Text is sent over the internet; Google returns the audio') }}</small></div>
+      <span class="muted">{{ _('Google Translate speech') }}</span></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Model / voice') }}</b><small>{{ _('Chosen by Google per language; can change without notice') }}</small></div>
+      <span class="muted">{{ _('Not selectable · no model number') }}</span></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Library license') }}</b><small>{{ _('Free, including commercial use; keep the copyright notice') }}</small></div>
       <span class="tag ok">MIT</span></div>
-    <div class="form-row"><div class="lbl"><b>Official API</b><small>Unofficial use of a Google Translate feature, not made by Google</small></div>
-      <span class="tag api">No</span></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Official API') }}</b><small>{{ _('Unofficial use of a Google Translate feature, not made by Google') }}</small></div>
+      <span class="tag api">{{ _('No') }}</span></div>
   </div>
   <div class="panel panel-pad" style="margin-top:12px">
-    <b>Conditions</b>
+    <b>{{ _('Conditions') }}</b>
     <ul class="muted small" style="margin:6px 0 0; padding-left:18px; line-height:1.7">
-      <li><b>No guarantee:</b> no contract or service level. Google can change, rate-limit (HTTP 429) or block it, and speech generation would fail.</li>
-      <li><b>Google's Terms of Service apply.</b> They restrict automated access outside Google's offered interfaces, so production or commercial use is a risk.</li>
-      <li><b>Privacy:</b> every message text, including API messages, is sent to Google. Don't send confidential content.</li>
-      <li><b>Internet required:</b> if the server is offline, new messages fail with "Could not generate speech".</li>
-      <li><b>For production:</b> consider Google Cloud Text-to-Speech (official, paid, selectable voices) or Piper (offline; each voice has its own license).</li>
+      <li><b>{{ _('No guarantee:') }}</b> {{ _('no contract or service level. Google can change, rate-limit (HTTP 429) or block it, and speech generation would fail.') }}</li>
+      <li><b>{{ _("Google's Terms of Service apply.") }}</b> {{ _("They restrict automated access outside Google's offered interfaces, so production or commercial use is a risk.") }}</li>
+      <li><b>{{ _('Privacy:') }}</b> {{ _("every message text, including API messages, is sent to Google. Don't send confidential content.") }}</li>
+      <li><b>{{ _('Internet required:') }}</b> {{ _('if the server is offline, new messages fail with "Could not generate speech".') }}</li>
+      <li><b>{{ _('For production:') }}</b> {{ _('consider Google Cloud Text-to-Speech (official, paid, selectable voices) or Piper (offline; each voice has its own license).') }}</li>
     </ul>
   </div>
 </div>
 
 <div class="section">
-  <h2 class="section-title">Keys</h2>
+  <h2 class="section-title">{{ _('Keys') }}</h2>
   <div class="panel">
     {% if keys %}
     <table>
-      <thead><tr><th>Name</th><th>Status</th><th class="hide-sm">Created</th><th>Last used</th><th>ID</th></tr></thead>
+      <thead><tr><th>{{ _('Name') }}</th><th>{{ _('Status') }}</th><th class="hide-sm">{{ _('Created') }}</th><th>{{ _('Last used') }}</th><th>ID</th></tr></thead>
       <tbody>
       {% for k in keys %}
         <tr>
           <td><b>{{ k.name }}</b></td>
-          <td><span class="tag {{ 'off' if k.revoked else 'ok' }}">{{ 'Revoked' if k.revoked else 'Active' }}</span></td>
+          <td><span class="tag {{ 'off' if k.revoked else 'ok' }}">{{ _('Revoked') if k.revoked else _('Active') }}</span></td>
           <td class="hide-sm muted">{{ k.created_at.replace('T', ' ') }}</td>
-          <td class="muted">{{ k.last_used_at.replace('T', ' ') if k.last_used_at else 'Never' }}</td>
+          <td class="muted">{{ k.last_used_at.replace('T', ' ') if k.last_used_at else _('Never') }}</td>
           <td class="muted">#{{ k.id }}</td>
         </tr>
       {% endfor %}
       </tbody>
     </table>
     {% else %}
-      <div class="empty">No API keys yet</div>
+      <div class="empty">{{ _('No API keys yet') }}</div>
     {% endif %}
   </div>
   <p class="muted small" style="margin:8px 4px 0">
-    Keys are created and revoked on the server only, so nobody can make a key from this page.
-    Only a hash of each key is stored; a key is shown once when created.
+    {{ _('Keys are created and revoked on the server only, so nobody can make a key from this page.') }}
+    {{ _('Only a hash of each key is stored; a key is shown once when created.') }}
   </p>
 </div>
 
 <div class="section">
-  <h2 class="section-title">Manage on the server</h2>
+  <h2 class="section-title">{{ _('Manage on the server') }}</h2>
   <div class="panel panel-pad">
-<pre class="code">.venv/bin/flask --app app create-key &lt;name&gt;   # create, prints the key once
-.venv/bin/flask --app app list-keys           # list
-.venv/bin/flask --app app revoke-key &lt;id&gt;     # revoke</pre>
+<pre class="code">.venv/bin/flask --app app create-key &lt;name&gt;   # {{ _('create, prints the key once') }}
+.venv/bin/flask --app app list-keys           # {{ _('list') }}
+.venv/bin/flask --app app revoke-key &lt;id&gt;     # {{ _('revoke') }}</pre>
   </div>
 </div>
 
 <div class="section">
-  <h2 class="section-title">Send a message</h2>
+  <h2 class="section-title">{{ _('Send a message') }}</h2>
   <div class="panel panel-pad">
 <pre class="code">curl -X POST {{ host_url }}/api/speak \
      -H 'X-API-Key: &lt;your-key&gt;' \
      -H 'Content-Type: application/json' \
      -d '{"text": "มีข้อความใหม่เข้ามาครับ", "lang": "th"}'</pre>
     <p class="muted small" style="margin:10px 0 0">
-      <code>lang</code>, <code>slow</code>, <code>voice</code> (<code>male</code>/<code>female</code> or a voice id) <code>speed</code> ({{ speed_min }}–{{ speed_max }} %) and <code>repeat</code> (1–{{ repeat_max }}, times the server plays it) are optional; Settings defaults are used when omitted.
-      <code>Authorization: Bearer &lt;key&gt;</code> also works. Returns <code>201</code>, or <code>400</code>/<code>401</code> with an <code>error</code>.
+      {{ _('Optional fields:') }} <code>lang</code>, <code>slow</code>, <code>voice</code> (<code>male</code>/<code>female</code> {{ _('or a voice id') }}),
+      <code>speed</code> ({{ speed_min }}–{{ speed_max }} %), <code>repeat</code> (1–{{ repeat_max }}).
+      {{ _('Settings defaults are used when omitted.') }}
+      {{ _('{header} also works. Returns {ok}, or {bad} with an error message.', header='Authorization: Bearer <key>', ok='201', bad='400/401') }}
     </p>
   </div>
 </div>
 
 <div class="section">
-  <h2 class="section-title">Send over MQTT</h2>
+  <h2 class="section-title">{{ _('Send over MQTT') }}</h2>
   <div class="panel form-group">
-    <div class="form-row"><div class="lbl"><b>Status</b><small>Change the broker in Settings → MQTT subscriber</small></div>
-      {% if mqtt.mqtt_enabled %}<span class="tag ok">On</span>{% else %}<span class="tag off">Off</span>{% endif %}</div>
-    <div class="form-row"><div class="lbl"><b>Broker</b><small>Publish to the same broker appmsn subscribes to</small></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Status') }}</b><small>{{ _('Change the broker in Settings → MQTT subscriber') }}</small></div>
+      {% if mqtt.mqtt_enabled %}<span class="tag ok">{{ _('On') }}</span>{% else %}<span class="tag off">{{ _('Off') }}</span>{% endif %}</div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Broker') }}</b><small>{{ _('Publish to the same broker appmsn subscribes to') }}</small></div>
       <span class="muted">{{ 'mqtts' if mqtt.mqtt_tls else 'mqtt' }}://{{ mqtt.mqtt_host or '—' }}:{{ mqtt.mqtt_port }}</span></div>
-    <div class="form-row"><div class="lbl"><b>Topic</b><small>Every message on this topic is processed</small></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Topic') }}</b><small>{{ _('Every message on this topic is processed') }}</small></div>
       <span class="muted"><code>{{ mqtt.mqtt_topic or '—' }}</code></span></div>
-    <div class="form-row"><div class="lbl"><b>Login</b><small>Broker username/password, not an API key</small></div>
-      <span class="muted">{{ mqtt.mqtt_username or 'none' }}</span></div>
+    <div class="form-row"><div class="lbl"><b>{{ _('Login') }}</b><small>{{ _('Broker username/password, not an API key') }}</small></div>
+      <span class="muted">{{ mqtt.mqtt_username or _('none') }}</span></div>
   </div>
 
   <div class="panel" style="margin-top:12px">
     <table>
-      <thead><tr><th>Action</th><th>Payload (UTF-8)</th></tr></thead>
+      <thead><tr><th>{{ _('Action') }}</th><th>{{ _('Payload (UTF-8)') }}</th></tr></thead>
       <tbody>
-        <tr><td><b>Speak</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "slow": false}</code></td></tr>
-        <tr><td><b>Speak (man)</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "voice": "male"}</code></td></tr>
-        <tr><td><b>Speak (speed)</b></td><td><code>{"text": "ประกาศด่วน", "lang": "th", "speed": 125}</code></td></tr>
-        <tr><td><b>Speak 3 times</b></td><td><code>{"text": "ประกาศด่วน", "lang": "th", "repeat": 3}</code></td></tr>
-        <tr><td><b>Speak (voice)</b></td><td><code>{"text": "Hello", "lang": "en", "voice": "en-GB-SoniaNeural"}</code></td></tr>
-        <tr><td><b>Speak (plain)</b></td><td><code>สวัสดีครับ</code> <span class="muted">— default language &amp; speed</span></td></tr>
-        <tr><td><b>Play audio</b></td><td><code>{"url": "https://host/song.mp3", "type": "audio", "title": "Song"}</code></td></tr>
-        <tr><td><b>Play video</b></td><td><code>{"url": "https://host/clip.mp4", "type": "video"}</code></td></tr>
-        <tr><td><b>Play (plain link)</b></td><td><code>https://host/song.mp3</code> <span class="muted">— audio/video from extension</span></td></tr>
-        <tr><td><b>Stop</b></td><td><code>{"type": "stop"}</code> <span class="muted">— stop playback, clear queue</span></td></tr>
+        <tr><td><b>{{ _('Speak') }}</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "slow": false}</code></td></tr>
+        <tr><td><b>{{ _('Speak (man)') }}</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "voice": "male"}</code></td></tr>
+        <tr><td><b>{{ _('Speak (speed)') }}</b></td><td><code>{"text": "ประกาศด่วน", "lang": "th", "speed": 125}</code></td></tr>
+        <tr><td><b>{{ _('Speak 3 times') }}</b></td><td><code>{"text": "ประกาศด่วน", "lang": "th", "repeat": 3}</code></td></tr>
+        <tr><td><b>{{ _('Speak (voice)') }}</b></td><td><code>{"text": "Hello", "lang": "en", "voice": "en-GB-SoniaNeural"}</code></td></tr>
+        <tr><td><b>{{ _('Speak (plain)') }}</b></td><td><code>สวัสดีครับ</code> <span class="muted">— {{ _('default language & speed') }}</span></td></tr>
+        <tr><td><b>{{ _('Play audio') }}</b></td><td><code>{"url": "https://host/song.mp3", "type": "audio", "title": "Song"}</code></td></tr>
+        <tr><td><b>{{ _('Play video') }}</b></td><td><code>{"url": "https://host/clip.mp4", "type": "video"}</code></td></tr>
+        <tr><td><b>{{ _('Play (plain link)') }}</b></td><td><code>https://host/song.mp3</code> <span class="muted">— {{ _('audio/video from extension') }}</span></td></tr>
+        <tr><td><b>{{ _('Stop') }}</b></td><td><code>{"type": "stop"}</code> <span class="muted">— {{ _('stop playback, clear queue') }}</span></td></tr>
       </tbody>
     </table>
   </div>
 
   <div class="panel panel-pad" style="margin-top:12px">
-    <b>Fields</b>
+    <b>{{ _('Fields') }}</b>
     <ul class="muted small" style="margin:6px 0 10px; padding-left:18px; line-height:1.7">
-      <li><code>text</code> – message to speak.</li>
-      <li><code>lang</code> – optional language code (<code>th</code>, <code>en</code>, <code>ja</code>…); Settings default when omitted.</li>
-      <li><code>slow</code> – optional <code>true</code>/<code>false</code> (70% of the speed); Settings default when omitted.</li>
-      <li><code>speed</code> – optional {{ speed_min }}–{{ speed_max }} = % of normal (e.g. <code>80</code> slower, <code>125</code> faster); Settings → Voice speed when omitted.</li>
-      <li><code>repeat</code> – optional 1–{{ repeat_max }}: how many times the server speaker plays it (default 1).</li>
-      <li><code>voice</code> – optional, Thai/English only: <code>male</code> | <code>female</code> (or <code>ชาย</code> | <code>หญิง</code>) or a voice id;
-        Settings → Voice when omitted. Voice ids:
+      <li><code>text</code> – {{ _('message to speak.') }}</li>
+      <li><code>lang</code> – {{ _('optional language code (th, en, ja…); Settings default when omitted.') }}</li>
+      <li><code>slow</code> – {{ _('optional true/false (70% of the speed); Settings default when omitted.') }}</li>
+      <li><code>speed</code> – {{ _('optional {min}–{max} = % of normal (e.g. 80 slower, 125 faster); Settings → Voice speed when omitted.', min=speed_min, max=speed_max) }}</li>
+      <li><code>repeat</code> – {{ _('optional 1–{max}: how many times the server speaker plays it (default 1).', max=repeat_max) }}</li>
+      <li><code>voice</code> – {{ _('optional, Thai/English only: male | female (or ชาย | หญิง) or a voice id; Settings → Voice when omitted. Voice ids:') }}
         {% for lang in ('th', 'en') %}{% for v in voices[lang] %}<code>{{ v.id }}</code>{{ ', ' if not loop.last }}{% endfor %}{{ '; ' if loop.first }}{% endfor %}.</li>
-      <li><code>url</code> – http(s) link to play (<code>link</code> also works).</li>
-      <li><code>type</code> – <code>tts</code> | <code>audio</code> | <code>video</code> | <code>stop</code> (<code>mode</code> also works); guessed when omitted.</li>
-      <li><code>title</code> – optional name shown in History for a link.</li>
+      <li><code>url</code> – {{ _('http(s) link to play (link also works).') }}</li>
+      <li><code>type</code> – <code>tts</code> | <code>audio</code> | <code>video</code> | <code>stop</code> ({{ _('mode also works; guessed when omitted.') }})</li>
+      <li><code>title</code> – {{ _('optional name shown in History for a link.') }}</li>
     </ul>
 <pre class="code"># mosquitto_pub
 mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --capath /etc/ssl/certs{% endif %} \
@@ -132,13 +133,12 @@ mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }
   -t '{{ mqtt.mqtt_topic or 'appmsn/speak' }}' \
   -m '{"text": "มีข้อความใหม่เข้ามาครับ", "lang": "th"}'
 
-# Python demo sender (mqtt_speak_sender.py in the app folder)
+# {{ _('Python demo sender (mqtt_speak_sender.py in the app folder)') }}
 MQTT_USER='{{ mqtt.mqtt_username or '&lt;user&gt;' }}' MQTT_PASSWORD='&lt;password&gt;' \
   python3 mqtt_speak_sender.py --host {{ mqtt.mqtt_host or '&lt;broker&gt;' }} --port {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --tls{% endif %} \
   "มีข้อความใหม่เข้ามาครับ" --lang th</pre>
     <p class="muted small" style="margin:10px 0 0">
-      Bad payloads are skipped and shown as <i>last error</i> in Settings → MQTT subscriber
-      (also <code>GET /api/mqtt/status</code>). MQTT messages appear in History with source <span class="tag mqtt">MQTT</span>.
+      {{ _('Bad payloads are skipped and shown as "last error" in Settings → MQTT subscriber (also GET /api/mqtt/status). MQTT messages appear in History with source MQTT.') }}
     </p>
   </div>
 </div>

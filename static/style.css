@@ -82,11 +82,20 @@
 }
 :root[data-theme="warm"] .brand .logo { background: linear-gradient(180deg, #e08a4f, #c2622d); }
 
+/* Thai font bundled with the app (works offline). Only used for Thai characters. */
+@font-face {
+  font-family: "Noto Sans Thai App";
+  src: url("fonts/NotoSansThai.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0E00-0E7F, U+200C-200D, U+25CC;
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
   font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
-        "Noto Sans Thai", "Segoe UI", Roboto, sans-serif;
+        "Noto Sans Thai App", "Noto Sans Thai", "Leelawadee UI", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   background: var(--bg);
   color: var(--text);
@@ -126,7 +135,11 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .nav a:hover { background: var(--fill-2); }
 .nav a.active { background: var(--fill); font-weight: 500; }
 .nav a .badge { margin-left: auto; font-size: 11px; color: var(--text-2); }
-.sidebar-foot { margin-top: auto; padding: 10px; font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.lang-switch { display: flex; margin: auto 10px 0; background: var(--fill-2); border-radius: 8px; padding: 2px; }
+.lang-switch a { flex: 1; text-align: center; padding: 3px 0; border-radius: 6px; color: var(--text-2); font-size: 12px; text-decoration: none; }
+.lang-switch a.active { background: var(--panel); color: var(--text); font-weight: 500; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+:lang(th) body, html:lang(th) { line-height: 1.6; }
+.sidebar-foot { margin-top: 6px; padding: 10px; font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; }
 .dot.off { background: var(--text-3); }
 
@@ -194,6 +207,8 @@ select { padding-right: 24px; }
 /* ---------- Panels ---------- */
 .panel { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); border: 1px solid var(--sep); }
 .panel + .panel, .section + .section { margin-top: 20px; }
+.grid > .panel + .panel { margin-top: 0; }   /* grid gap already spaces the stat cards */
+[hidden] { display: none !important; }
 .panel-pad { padding: 16px; }
 .section-title { font-size: 13px; font-weight: 600; margin: 0 0 8px 4px; color: var(--text); display: flex; align-items: center; gap: 8px; }
 .section-title .more { margin-left: auto; font-weight: 400; font-size: 12px; }

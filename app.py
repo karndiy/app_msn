@@ -15,8 +15,8 @@ from datetime import date, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version as pkg_version
 
 import click
-from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
-                   request, send_from_directory, url_for)
+from flask import (Flask, abort, flash, g, has_request_context, jsonify, make_response,
+                   redirect, render_template, request, send_from_directory, url_for)
 from gtts import gTTS
 
 try:
@@ -24,6 +24,7 @@ try:
 except ImportError:  # app still works with Google only
     edge_tts = None
 
+from i18n import UI_LANGS, js_strings, translate
 from mqtt_sub import MqttSubscriber
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -147,6 +148,24 @@ def _secret_key():
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = _secret_key()
+LANG_COOKIE = "ui_lang"
+
+
+def ui_lang():
+    """Interface language for this browser: cookie, else the browser's preference, else English."""
+    if not has_request_context():
+        return "en"
+    if "ui_lang" not in g:
+        chosen = request.cookies.get(LANG_COOKIE)
+        if chosen not in UI_LANGS:
+            chosen = request.accept_languages.best_match(list(UI_LANGS), default="en")
+        g.ui_lang = chosen
+    return g.ui_lang
+
+
+def _(text, /, **kw):
+    """Translate `text` (English) into the browser's interface language."""
+    return translate(text, ui_lang(), **kw)
 os.makedirs(AUDIO_DIR, exist_ok=True)
 
 
@@ -278,7 +297,8 @@ def inject_globals():
             "sources": SOURCES, "last_id": last_id, "voices": VOICES,
             "edge_ok": edge_tts is not None, "speed_levels": SPEED_LEVELS,
             "speed_min": SPEED_MIN, "speed_max": SPEED_MAX, "chimes": CHIMES,
-            "weekdays": WEEKDAYS, "repeat_max": REPEAT_MAX}
+            "weekdays": WEEKDAYS, "repeat_max": REPEAT_MAX, "_": _, "ui_lang": ui_lang(),
+            "ui_langs": UI_LANGS, "js_i18n": js_strings(ui_lang())}
 
 
 # ---------- API keys ----------
@@ -301,13 +321,13 @@ def require_api_key(view):
     def wrapped(*args, **kwargs):
         key = _key_from_request()
         if not key:
-            return jsonify(error="Missing API key. Send it in the X-API-Key header."), 401
+            return jsonify(error=_("Missing API key. Send it in the X-API-Key header.")), 401
         db = get_db()
         row = db.execute(
             "SELECT id FROM api_keys WHERE key_hash = ? AND revoked = 0", (hash_key(key),)
         ).fetchone()
         if row is None:
-            return jsonify(error="Invalid or revoked API key."), 401
+            return jsonify(error=_("Invalid or revoked API key.")), 401
         db.execute("UPDATE api_keys SET last_used_at = ? WHERE id = ?", (now_iso(), row["id"]))
         db.commit()
         return view(*args, **kwargs)
@@ -472,7 +492,7 @@ def resolve_voice(lang, requested=None):
         return next(v["id"] for v in options if v["gender"] == gender)
     voice = find_voice(lang, req)
     if voice is None:
-        raise SpeechError(f"Unknown voice '{req}' for {LANGUAGES[lang]}.")
+        raise SpeechError(_("Unknown voice '{voice}' for {lang}.", voice=req, lang=_(LANGUAGES[lang])))
     return voice["id"]
 
 
@@ -487,7 +507,7 @@ def parse_speed(value):
     try:
         return clamp_speed(float(str(value).strip().rstrip("%")))
     except ValueError:
-        raise SpeechError(f"Speed must be a number from {SPEED_MIN} to {SPEED_MAX} (%).") from None
+        raise SpeechError(_("Speed must be a number from {min} to {max} (%).", min=SPEED_MIN, max=SPEED_MAX)) from None
 
 
 def _google_tts(text, lang, speed, path):
@@ -528,9 +548,9 @@ def parse_repeat(value):
     try:
         n = int(value)
     except (TypeError, ValueError):
-        raise SpeechError(f"Repeat must be a number from 1 to {REPEAT_MAX}.") from None
+        raise SpeechError(_("Repeat must be a number from 1 to {max}.", max=REPEAT_MAX)) from None
     if not 1 <= n <= REPEAT_MAX:
-        raise SpeechError(f"Repeat must be a number from 1 to {REPEAT_MAX}.")
+        raise SpeechError(_("Repeat must be a number from 1 to {max}.", max=REPEAT_MAX))
     return n
 
 
@@ -541,11 +561,11 @@ def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=No
     slow = s["default_slow"] if slow is None else slow
     text = (text or "").strip()
     if not text:
-        raise SpeechError("Please enter some text.")
+        raise SpeechError(_("Please enter some text."))
     if len(text) > MAX_TEXT_LEN:
-        raise SpeechError(f"Text too long (max {MAX_TEXT_LEN} characters).")
+        raise SpeechError(_("Text too long (max {max} characters).", max=MAX_TEXT_LEN))
     if lang not in LANGUAGES:
-        raise SpeechError("Unsupported language.")
+        raise SpeechError(_("Unsupported language."))
 
     voice_id = resolve_voice(lang, voice)
     speed = s["speech_speed"] if speed is None else speed
@@ -555,7 +575,7 @@ def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=No
         used = synthesize(text, lang, speed, voice_id, os.path.join(AUDIO_DIR, filename))
     except Exception as exc:  # network errors, gTTS API errors
         app.logger.exception("TTS failed")
-        raise SpeechError(f"Could not generate speech: {exc}") from exc
+        raise SpeechError(_("Could not generate speech: {error}", error=exc)) from exc
 
     db = get_db()
     cur = db.execute(
@@ -571,7 +591,7 @@ def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=No
 def create_link(url, kind, title, source="mqtt"):
     """Store an audio/video link in history and queue it on the server player."""
     if kind not in ("audio", "video"):
-        raise SpeechError("Link type must be audio or video.")
+        raise SpeechError(_("Link type must be audio or video."))
     title = (title or url).strip()[:MAX_TEXT_LEN]
     db = get_db()
     cur = db.execute(
@@ -604,13 +624,13 @@ mqtt_client = MqttSubscriber(handle_mqtt_payload, app.logger)
 
 def voice_label(row):
     v = find_voice(row["lang"], row["voice"]) if row["voice"] else None
-    return f'{v["name"]} ({"Man" if v["gender"] == "male" else "Woman"})' if v else ""
+    return f'{v["name"]} ({_("Man") if v["gender"] == "male" else _("Woman")})' if v else ""
 
 
 def kind_label(row):
     if row["kind"] != "tts":
-        return {"audio": "Audio link", "video": "Video link"}.get(row["kind"], row["kind"])
-    name = LANGUAGES.get(row["lang"], row["lang"])
+        return _({"audio": "Audio link", "video": "Video link"}.get(row["kind"], row["kind"]))
+    name = _(LANGUAGES.get(row["lang"], row["lang"]))
     vl = voice_label(row)
     label = f"{name} · {vl}" if vl else name
     if row["speed"] != 100 and not row["slow"]:  # slow ones already say "· slow"
@@ -656,7 +676,7 @@ def get_stats():
     days = []
     for i in range(6, -1, -1):
         d = today - timedelta(days=i)
-        days.append({"label": d.strftime("%a"), "date": d.isoformat(),
+        days.append({"label": _(WEEKDAYS[d.weekday()]), "date": d.isoformat(),
                      "count": per_day.get(d.isoformat(), 0)})
     peak = max((d["count"] for d in days), default=0) or 1
     for d in days:
@@ -729,7 +749,7 @@ def settings_page():
         errors = []
         lang = f.get("default_lang", "th")
         if lang not in LANGUAGES:
-            errors.append("Unsupported default language.")
+            errors.append(_("Unsupported default language."))
         try:
             volume = int(f.get("server_volume", 100))
             poll = int(f.get("poll_seconds", 2))
@@ -737,33 +757,33 @@ def settings_page():
         except ValueError:
             volume, poll, speed = -1, -1, -1
         if not SPEED_MIN <= speed <= SPEED_MAX:
-            errors.append(f"Speed must be between {SPEED_MIN}% and {SPEED_MAX}%.")
+            errors.append(_("Speed must be between {min}% and {max}%.", min=SPEED_MIN, max=SPEED_MAX))
         if not 0 <= volume <= 100:
-            errors.append("Volume must be between 0 and 100.")
+            errors.append(_("Volume must be between 0 and 100."))
         if not 1 <= poll <= 60:
-            errors.append("Check interval must be between 1 and 60 seconds.")
+            errors.append(_("Check interval must be between 1 and 60 seconds."))
         voice_th = f.get("voice_th", GOOGLE)
         voice_en = f.get("voice_en", GOOGLE)
         if not (find_voice("th", voice_th) and find_voice("en", voice_en)):
-            errors.append("Unknown voice.")
+            errors.append(_("Unknown voice."))
         theme = f.get("theme", "system")
         if theme not in THEMES:
-            errors.append("Unknown theme.")
+            errors.append(_("Unknown theme."))
         chime = f.get("chime", "none")
         if chime not in CHIMES:
-            errors.append("Unknown chime.")
+            errors.append(_("Unknown chime."))
         try:
             quiet_start = parse_hhmm(f.get("quiet_start", "22:00"))
             quiet_end = parse_hhmm(f.get("quiet_end", "07:00"))
         except ValueError:
-            errors.append("Quiet hours must be times like 22:00.")
+            errors.append(_("Quiet hours must be times like 22:00."))
             quiet_start = quiet_end = "00:00"
         try:
             retention = int(f.get("retention_days", 0) or 0)
         except ValueError:
             retention = -1
         if not 0 <= retention <= 3650:
-            errors.append("Keep messages: 0 (forever) to 3650 days.")
+            errors.append(_("Keep messages: 0 (forever) to 3650 days."))
         cur = get_settings()
         mqtt = {
             "mqtt_enabled": f.get("mqtt_enabled") == "on",
@@ -784,13 +804,13 @@ def settings_page():
         except ValueError:
             mqtt["mqtt_port"], mqtt["mqtt_qos"] = 0, -1
         if not 1 <= mqtt["mqtt_port"] <= 65535:
-            errors.append("MQTT port must be between 1 and 65535.")
+            errors.append(_("MQTT port must be between 1 and 65535."))
         if mqtt["mqtt_qos"] not in (0, 1, 2):
-            errors.append("MQTT QoS must be 0, 1 or 2.")
+            errors.append(_("MQTT QoS must be 0, 1 or 2."))
         if mqtt["mqtt_ca_file"] and not os.path.isfile(mqtt["mqtt_ca_file"]):
-            errors.append("CA certificate file not found on the server.")
+            errors.append(_("CA certificate file not found on the server."))
         if mqtt["mqtt_enabled"] and not (mqtt["mqtt_host"] and mqtt["mqtt_topic"]):
-            errors.append("MQTT needs a broker host and a topic.")
+            errors.append(_("MQTT needs a broker host and a topic."))
         if errors:
             for e in errors:
                 flash(e, "error")
@@ -813,7 +833,7 @@ def settings_page():
                 **mqtt,
             })
             mqtt_client.reconfigure(get_settings())
-            flash("Settings saved.", "success")
+            flash(_("Settings saved."), "success")
         return redirect(url_for("settings_page"))
     return render_template("settings.html", page="settings", ffplay_ok=bool(FFPLAY),
                            mqtt=mqtt_client.status)
@@ -827,7 +847,7 @@ def mqtt_status():
 @app.post("/player/stop")
 def player_stop():
     stop_playback()
-    return jsonify(ok=True, message="Playback stopped.")
+    return jsonify(ok=True, message=_("Playback stopped."))
 
 
 @app.post("/settings/test-sound")
@@ -839,10 +859,10 @@ def test_sound():
     try:
         path = _sample_file(lang, resolve_voice(lang), get_settings()["speech_speed"])
     except Exception as exc:
-        return jsonify(error=f"Could not generate test sound: {exc}"), 502
+        return jsonify(error=_("Could not generate test sound: {error}", error=exc)), 502
     if not play_on_server(path, force=True):
-        return jsonify(error="ffplay is not installed on the server."), 500
-    return jsonify(ok=True, message="Playing test sound on the server speaker.")
+        return jsonify(error=_("ffplay is not installed on the server.")), 500
+    return jsonify(ok=True, message=_("Playing test sound on the server speaker."))
 
 
 def _sample_file(lang, voice_id, speed=100):
@@ -852,7 +872,7 @@ def _sample_file(lang, voice_id, speed=100):
         tmp = path + ".tmp"
         if synthesize(TEST_PHRASES[lang], lang, speed, voice_id, tmp) != voice_id:
             os.remove(tmp)
-            raise SpeechError("Microsoft voices are unreachable right now (check internet).")
+            raise SpeechError(_("Microsoft voices are unreachable right now (check internet)."))
         os.replace(tmp, path)
     return path
 
@@ -863,7 +883,7 @@ def preview_voice():
     data = request.get_json(silent=True) or {}
     lang, voice_id = data.get("lang"), data.get("voice")
     if lang not in VOICES or not find_voice(lang, voice_id):
-        return jsonify(error="Unknown voice."), 400
+        return jsonify(error=_("Unknown voice.")), 400
     try:
         speed = parse_speed(data.get("speed")) or 100
     except SpeechError as exc:
@@ -872,7 +892,7 @@ def preview_voice():
     try:
         path = _sample_file(lang, find_voice(lang, voice_id)["id"], speed)
     except Exception as exc:
-        return jsonify(error=f"Could not generate sample: {exc}"), 502
+        return jsonify(error=_("Could not generate sample: {error}", error=exc)), 502
     return jsonify(url=url_for("audio", filename=os.path.basename(path)))
 
 
@@ -881,7 +901,7 @@ def test_chime():
     name = (request.get_json(silent=True) or {}).get("chime", "")
     path = chime_file(name)
     if path is None:
-        return jsonify(error="Pick a chime (ffmpeg is needed to make it)."), 400
+        return jsonify(error=_("Pick a chime (ffmpeg is needed to make it).")), 400
     return jsonify(url=url_for("audio", filename=os.path.basename(path)))
 
 
@@ -893,13 +913,13 @@ def _form_message(f):
     lang = f.get("lang") or "th"
     voice = (f.get("voice") or "").strip()
     if not text:
-        errors.append("Please enter the message text.")
+        errors.append(_("Please enter the message text."))
     elif len(text) > MAX_TEXT_LEN:
-        errors.append(f"Text too long (max {MAX_TEXT_LEN} characters).")
+        errors.append(_("Text too long (max {max} characters).", max=MAX_TEXT_LEN))
     if lang not in LANGUAGES:
-        errors.append("Unsupported language.")
+        errors.append(_("Unsupported language."))
     elif voice and voice not in ("male", "female") and not find_voice(lang, voice):
-        errors.append("Unknown voice for this language.")
+        errors.append(_("Unknown voice for this language."))
     try:
         repeat = parse_repeat(f.get("repeat"))
     except SpeechError as exc:
@@ -922,7 +942,7 @@ def phrases():
                        "VALUES (?, ?, ?, ?, ?, ?)",
                        (label, v["text"], v["lang"], v["voice"], v["repeat"], now_iso()))
             db.commit()
-            flash("Phrase saved.", "success")
+            flash(_("Phrase saved."), "success")
         return redirect(url_for("phrases"))
     rows = db.execute("SELECT * FROM phrases ORDER BY label COLLATE NOCASE").fetchall()
     return render_template("phrases.html", page="phrases", phrases=rows)
@@ -932,7 +952,7 @@ def phrases():
 def phrase_speak(phrase_id):
     p = get_db().execute("SELECT * FROM phrases WHERE id = ?", (phrase_id,)).fetchone()
     if p is None:
-        return jsonify(error="Phrase not found."), 404
+        return jsonify(error=_("Phrase not found.")), 404
     try:
         row = create_speech(p["text"], p["lang"], source="phrase",
                             voice=p["voice"] or None, repeat=p["repeat"])
@@ -946,7 +966,7 @@ def phrase_delete(phrase_id):
     db = get_db()
     db.execute("DELETE FROM phrases WHERE id = ?", (phrase_id,))
     db.commit()
-    flash("Phrase deleted.", "success")
+    flash(_("Phrase deleted."), "success")
     return redirect(url_for("phrases"))
 
 
@@ -983,18 +1003,23 @@ def upcoming_schedules(rows):
 
 def days_label(sch):
     if sch["on_date"]:
-        return f'Once on {sch["on_date"]}'
+        return _("Once on {date}", date=sch["on_date"])
     d = sch["days"]
     if d == "0123456":
-        return "Every day"
+        return _("Every day")
     if d == "01234":
-        return "Mon–Fri"
+        return _("Mon–Fri")
     if d == "56":
-        return "Sat–Sun"
-    return ", ".join(WEEKDAYS[int(c)] for c in d) or "No days"
+        return _("Sat–Sun")
+    return ", ".join(_(WEEKDAYS[int(c)]) for c in d) or _("No days")
 
 
-app.jinja_env.globals.update(days_label=days_label, next_run=next_run)
+def day_time(when, fmt="%H:%M"):
+    """'Mon 08:00' with the weekday name in the interface language."""
+    return f"{_(WEEKDAYS[when.weekday()])} {when.strftime(fmt)}"
+
+
+app.jinja_env.globals.update(days_label=days_label, next_run=next_run, day_time=day_time)
 
 
 def run_schedule(sch):
@@ -1011,19 +1036,19 @@ def schedule():
         try:
             at = parse_hhmm(f.get("time", ""))
         except ValueError:
-            errors.append("Time must look like 08:30.")
+            errors.append(_("Time must look like 08:30."))
             at = ""
         on_date = None
         if f.get("mode") == "once":
             try:
                 on_date = datetime.strptime(f.get("on_date", ""), "%Y-%m-%d").strftime("%Y-%m-%d")
             except ValueError:
-                errors.append("Pick a date for a one-time announcement.")
+                errors.append(_("Pick a date for a one-time announcement."))
             days = "0123456"
         else:
             days = "".join(sorted({d for d in f.getlist("days") if d in "0123456" and len(d) == 1}))
             if not days:
-                errors.append("Pick at least one day.")
+                errors.append(_("Pick at least one day."))
         if errors:
             for e in errors:
                 flash(e, "error")
@@ -1032,7 +1057,7 @@ def schedule():
                        "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                        (v["text"], v["lang"], v["voice"], v["repeat"], at, days, on_date, now_iso()))
             db.commit()
-            flash("Announcement scheduled.", "success")
+            flash(_("Announcement scheduled."), "success")
         return redirect(url_for("schedule"))
     rows = db.execute("SELECT * FROM schedules ORDER BY enabled DESC, time").fetchall()
     return render_template("schedule.html", page="schedule", schedules=rows,
@@ -1051,7 +1076,7 @@ def schedule_toggle(sch_id):
 def schedule_run(sch_id):
     sch = get_db().execute("SELECT * FROM schedules WHERE id = ?", (sch_id,)).fetchone()
     if sch is None:
-        return jsonify(error="Schedule not found."), 404
+        return jsonify(error=_("Schedule not found.")), 404
     try:
         row = run_schedule(sch)
     except SpeechError as exc:
@@ -1064,7 +1089,7 @@ def schedule_delete(sch_id):
     db = get_db()
     db.execute("DELETE FROM schedules WHERE id = ?", (sch_id,))
     db.commit()
-    flash("Schedule deleted.", "success")
+    flash(_("Schedule deleted."), "success")
     return redirect(url_for("schedule"))
 
 
@@ -1125,13 +1150,13 @@ def replay(speech_id):
     """Play a saved message again on the server speaker/screen."""
     row = get_db().execute("SELECT * FROM speeches WHERE id = ?", (speech_id,)).fetchone()
     if row is None:
-        return jsonify(error="Message not found."), 404
+        return jsonify(error=_("Message not found.")), 404
     target = row["url"] if row["kind"] != "tts" else os.path.join(AUDIO_DIR, row["filename"])
     if row["kind"] == "tts" and not os.path.exists(target):
-        return jsonify(error="The audio file is gone."), 410
+        return jsonify(error=_("The audio file is gone.")), 410
     if not play_on_server(target, kind=row["kind"], force=True):
-        return jsonify(error="ffplay is not installed on the server."), 500
-    return jsonify(ok=True, message="Playing on the server.")
+        return jsonify(error=_("ffplay is not installed on the server.")), 500
+    return jsonify(ok=True, message=_("Playing on the server."))
 
 
 @app.get("/api/player")
@@ -1147,6 +1172,18 @@ def api_health():
     return jsonify(ok=True, player=player_status(), mqtt=mqtt_client.status["state"],
                    ffplay=bool(FFPLAY), ffmpeg=bool(FFMPEG), microsoft_voices=edge_tts is not None,
                    quiet_now=in_quiet_hours(s), disk_free_mb=disk.free // 2**20)
+
+
+@app.get("/lang/<code>")
+def set_lang(code):
+    """Switch the interface language for this browser (no login: stored in a cookie)."""
+    if code not in UI_LANGS:
+        abort(404)
+    nxt = request.args.get("next", "")
+    resp = make_response(redirect(nxt if nxt.startswith("/") and not nxt.startswith("//")
+                                  else url_for("index")))
+    resp.set_cookie(LANG_COOKIE, code, max_age=5 * 365 * 24 * 3600, samesite="Lax")
+    return resp
 
 
 # ---------- Actions / API ----------
@@ -1175,7 +1212,7 @@ def speak():
         create_speech(request.form.get("text"), request.form.get("lang"),
                       request.form.get("slow") == "on", voice=request.form.get("voice") or None,
                       repeat=parse_repeat(request.form.get("repeat")))
-        flash("Speech generated!", "success")
+        flash(_("Speech generated!"), "success")
     except SpeechError as exc:
         flash(str(exc), "error")
     return redirect(url_for("index"))
@@ -1218,7 +1255,7 @@ def delete(speech_id):
         os.remove(path)
     db.execute("DELETE FROM speeches WHERE id = ?", (speech_id,))
     db.commit()
-    flash("Deleted.", "success")
+    flash(_("Deleted."), "success")
     nxt = request.form.get("next", "")
     return redirect(nxt if nxt.startswith("/") and not nxt.startswith("//") else url_for("index"))
 

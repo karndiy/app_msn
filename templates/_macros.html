@@ -28,22 +28,22 @@
 
 {% macro speech_row(s, next_url) -%}
 <li class="row-item" data-id="{{ s.id }}" data-kind="{{ s.kind }}" data-audio="{{ media_url(s) }}">
-  <button class="play" type="button" title="Play" aria-label="Play">{{ icon('play') }}</button>
+  <button class="play" type="button" title="{{ _('Play') }}" aria-label="{{ _('Play') }}">{{ icon('play') }}</button>
   <div class="row-body">
     <p class="row-text">{{ s.text }}</p>
     <div class="row-meta">
-      <span class="tag {{ s.source }}">{{ sources.get(s.source, s.source) }}</span>
-      <span>{{ kind_label(s) }}{% if s.slow %} · slow{% endif %}</span>
+      <span class="tag {{ s.source }}">{{ _(sources.get(s.source, s.source)) }}</span>
+      <span>{{ kind_label(s) }}{% if s.slow %} · {{ _('slow') }}{% endif %}</span>
       <span>{{ s.created_at.replace('T', ' ') }}</span>
     </div>
     <div class="progress"><i></i></div>
   </div>
   <div class="row-actions">
-    <button class="btn ghost icon sm" type="button" data-replay="{{ url_for('replay', speech_id=s.id) }}" title="Play again on the server speaker">{{ icon('replay') }}</button>
-    <a class="btn ghost icon sm" href="{{ media_url(s, download=True) }}" title="{{ 'Download MP3' if s.kind == 'tts' else 'Open link' }}"{% if s.kind != 'tts' %} target="_blank" rel="noopener"{% endif %}>{{ icon('download') }}</a>
-    <form method="post" action="{{ url_for('delete', speech_id=s.id) }}" data-confirm="Delete this message?">
+    <button class="btn ghost icon sm" type="button" data-replay="{{ url_for('replay', speech_id=s.id) }}" title="{{ _('Play again on the server speaker') }}">{{ icon('replay') }}</button>
+    <a class="btn ghost icon sm" href="{{ media_url(s, download=True) }}" title="{{ _('Download MP3') if s.kind == 'tts' else _('Open link') }}"{% if s.kind != 'tts' %} target="_blank" rel="noopener"{% endif %}>{{ icon('download') }}</a>
+    <form method="post" action="{{ url_for('delete', speech_id=s.id) }}" data-confirm="{{ _('Delete this message?') }}">
       <input type="hidden" name="next" value="{{ next_url }}">
-      <button class="btn ghost icon sm danger" type="submit" title="Delete">{{ icon('trash') }}</button>
+      <button class="btn ghost icon sm danger" type="submit" title="{{ _('Delete') }}">{{ icon('trash') }}</button>
     </form>
   </div>
 </li>

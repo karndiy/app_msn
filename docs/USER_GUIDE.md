@@ -1,0 +1,97 @@
+# appmsn User Guide (English)
+
+[ภาษาไทย](USER_GUIDE.th.md)
+
+appmsn turns text into speech and plays it on the Raspberry Pi's speaker. You can type messages,
+save one-click phrases, schedule announcements, and send messages from other programs (API or MQTT).
+There is no login: anyone on the same network can open it.
+
+## Opening the app
+- On the same network, open **http://appmsn.local** in a browser (or the Pi's IP address).
+- **Language:** switch between **English** and **ไทย** at the bottom of the left sidebar, or in
+  Settings → Appearance. Each browser remembers its own choice. On first visit the app follows the
+  browser's language.
+
+## Dashboard
+| Part | What it does |
+|---|---|
+| **New message** | Type text, choose language, voice (default / woman / man), how many times to play (1–5×) and **Slow**, then **Speak** (or Ctrl + Enter). |
+| **Quick phrases** | Your saved phrases as buttons. One click speaks it. |
+| **Live feed** | The latest messages. ▶ plays in the browser, ↻ plays again on the Pi speaker, ⬇ downloads the MP3, 🗑 deletes. |
+| **Last 7 days** | Messages per day. |
+| **Next announcements** | The next scheduled announcements. |
+| **Status** | Server speaker, default voice, chime, quiet hours. |
+
+Toolbar (every page):
+- **Stop** stops what the Pi is playing and clears the queue.
+- **Auto-play** makes this browser also play every new message. Click it once so the browser allows sound.
+
+## Quick phrases
+1. Open **Quick phrases**.
+2. Enter a button name (optional) and the message, then pick language, voice and repeat.
+3. **Save phrase**. It now appears as a button on the Dashboard.
+
+## Schedule (timed announcements)
+1. Open **Schedule**.
+2. Type the message and the **Time**.
+3. Pick **Repeat** (choose weekdays, or **Every day** / **Mon–Fri**) or **One time** (choose a date).
+4. Pick language, voice and repeat, then **Schedule**.
+
+In the list: **Now** speaks it immediately, the switch turns it on/off, 🗑 deletes it.
+One-time announcements switch themselves off after they run.
+
+> Schedules use the Pi's clock and only run while the app is running. If the Pi is off at that
+> time, the announcement is skipped.
+
+## History
+Search all messages, filter by language and by source: Web, API, MQTT, Schedule, Phrase.
+
+## Settings
+| Section | Settings |
+|---|---|
+| Appearance | Theme (Light, Warm, Dark, System) and interface language |
+| Voice | Default language; Thai and English voice (women / men, **Preview**); speed 50–200%; slow by default |
+| Server speaker | Play on the Pi on/off, volume, **chime** before messages (Ding-dong, Bell, Beep), **quiet hours** (e.g. 22:00–07:00: messages are saved but not played), **Play test** |
+| MQTT subscriber | Receive messages from an MQTT broker (see below) |
+| Storage | **Keep messages for N days**: older messages and MP3s are deleted every hour. 0 = forever. Recommended on a small SD card. |
+| Browser | How often pages check for new messages |
+
+Press **Save** at the bottom to apply.
+
+## Sending from other programs
+### HTTP API (needs an API key)
+Create a key on the Pi:
+```bash
+.venv/bin/flask --app app create-key my-program
+```
+Send a message:
+```bash
+curl -X POST http://appmsn.local/api/speak \
+  -H 'X-API-Key: <your-key>' -H 'Content-Type: application/json' \
+  -d '{"text": "มีข้อความใหม่", "lang": "th", "voice": "female", "repeat": 2}'
+```
+Optional fields: `lang`, `voice` (`male` / `female` / voice id), `speed` (50–200), `slow`, `repeat` (1–5).
+The **API Keys** page lists all fields and examples.
+
+### MQTT
+Turn on **Settings → MQTT subscriber** and enter the broker, port, login and topic. Then publish:
+- plain text, e.g. `สวัสดีครับ`, to speak it
+- `{"text": "Hello", "lang": "en", "repeat": 2}`
+- an mp3/mp4 link, which is played (video goes full screen on the Pi)
+- `{"type": "stop"}`, which stops playback
+
+## Troubleshooting
+| Problem | Fix |
+|---|---|
+| No sound from the Pi | Settings → Server speaker is on? Volume > 0? Not in quiet hours? Try **Play test**. |
+| No sound in the browser | Click **Auto-play** once (browsers block sound until you click). |
+| "Could not generate speech" | The Pi needs internet (Google / Microsoft voices are online). |
+| Microsoft voice sounds like Google | Microsoft was unreachable, so Google was used instead. Check the internet. |
+| Announcement didn't play | Is it switched on? Is the Pi's clock right? Was the app running at that time? Quiet hours? |
+| Thai text looks wrong | The app ships its own Thai font. Reload the page (Ctrl + F5). |
+
+## For administrators
+- Restart after an update: `sudo systemctl restart app-msn`
+- Logs: `journalctl -u app-msn -f`
+- Health check: `GET /api/health`
+- Tests: `.venv/bin/python -m pytest -q`

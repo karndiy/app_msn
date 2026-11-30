@@ -1,5 +1,7 @@
 # Text to Speech (MVP)
 
+**User guide:** [English](docs/USER_GUIDE.md) · [ภาษาไทย](docs/USER_GUIDE.th.md)
+
 Flask + SQLite + gTTS. Type text, pick a language, get an MP3. History is stored in SQLite (`tts.db`), audio files in `audio/`.
 
 ## Run
@@ -72,6 +74,15 @@ Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
 ```
 The Flask session secret is read from `SECRET_KEY`, else generated once into `.secret_key`.
 `APPMSN_DB` / `APPMSN_AUDIO` override the database and audio paths.
+
+## Thai interface · ภาษาไทย
+The whole interface is in English and Thai. Switch with **English / ไทย** at the bottom of the
+sidebar (or Settings → Appearance); each browser remembers its choice in a cookie, and a first
+visit follows the browser's language. Error messages from the web pages are translated too
+(API clients get English unless they send `Accept-Language: th`).
+Translations live in `i18n.py` (English text → Thai); `tests/test_i18n.py` fails if a string has
+no Thai entry. Thai text uses the bundled Noto Sans Thai font (`static/fonts`, SIL OFL), so it
+looks the same on every device, even offline.
 
 ## Dashboard
 macOS-style UI with a collapsible left sidebar:
