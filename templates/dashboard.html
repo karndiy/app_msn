@@ -3,6 +3,9 @@
 {% block title %}Dashboard{% endblock %}
 {% block heading %}Dashboard{% endblock %}
 {% block content %}
+{% if quiet_now %}
+<div class="banner">{{ icon('moon') }} Quiet hours ({{ settings.quiet_start }}–{{ settings.quiet_end }}): new messages are saved but not played on the server speaker.</div>
+{% endif %}
 <div class="grid stats">
   <div class="panel stat"><div class="label">{{ icon('msg') }} Total messages</div><div class="value" id="statTotal">{{ stats.total }}</div></div>
   <div class="panel stat"><div class="label">{{ icon('today') }} Today</div><div class="value" id="statToday">{{ stats.today }}</div></div>
@@ -20,6 +23,14 @@
           <select name="lang" id="lang" aria-label="Language">
             {% for code, name in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == settings.default_lang }}>{{ name }}</option>{% endfor %}
           </select>
+          <select name="voice" id="voice" aria-label="Voice">
+            <option value="">Default voice</option>
+            <option value="female">Woman · หญิง</option>
+            <option value="male">Man · ชาย</option>
+          </select>
+          <select name="repeat" id="repeat" aria-label="Repeat on server" title="How many times the server speaker plays it">
+            {% for n in range(1, repeat_max + 1) %}<option value="{{ n }}">{{ n }}×</option>{% endfor %}
+          </select>
           <label class="inline-label">
             <span class="switch"><input type="checkbox" name="slow" id="slow" {{ 'checked' if settings.default_slow }}><span></span></span>
             Slow
@@ -29,6 +40,17 @@
         </div>
       </form>
     </div>
+
+    {% if phrases %}
+    <div class="section">
+      <h2 class="section-title">Quick phrases <a class="more" href="{{ url_for('phrases') }}">Manage</a></h2>
+      <div class="panel chips">
+        {% for p in phrases %}
+        <button class="btn chip" type="button" data-phrase="{{ url_for('phrase_speak', phrase_id=p.id) }}" title="{{ p.text }}">{{ icon('bolt') }} {{ p.label }}</button>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
 
     <div class="section">
       <h2 class="section-title">Live feed <a class="more" href="{{ url_for('history') }}">View all</a></h2>
@@ -58,12 +80,28 @@
     </div>
 
     <div class="section">
+      <h2 class="section-title">Next announcements <a class="more" href="{{ url_for('schedule') }}">Schedule</a></h2>
+      <div class="panel form-group">
+        {% for when, sch in upcoming %}
+        <div class="form-row"><div class="lbl"><b>{{ sch.text|truncate(60) }}</b><small>{{ days_label(sch) }}</small></div>
+          <span class="muted">{{ when.strftime('%a %H:%M') }}</span></div>
+        {% else %}
+        <div class="form-row"><span class="muted">Nothing scheduled. <a href="{{ url_for('schedule') }}">Add one…</a></span></div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="section">
       <h2 class="section-title">Status</h2>
       <div class="panel form-group">
         <div class="form-row"><div class="lbl"><b>Server speaker</b><small>Plays every new message on the Pi</small></div>
           <span class="tag {{ 'ok' if settings.play_on_server and ffplay_ok else 'off' }}">{{ 'On' if settings.play_on_server and ffplay_ok else ('No ffplay' if not ffplay_ok else 'Off') }}</span></div>
         <div class="form-row"><div class="lbl"><b>Default voice</b><small>Used when no language is given</small></div>
           <span class="muted">{{ languages[settings.default_lang] }}{{ ' · slow' if settings.default_slow }}</span></div>
+        <div class="form-row"><div class="lbl"><b>Chime</b><small>Played before each spoken message</small></div>
+          <span class="muted">{{ chimes[settings.chime] }}</span></div>
+        <div class="form-row"><div class="lbl"><b>Quiet hours</b><small>No server playback in this period</small></div>
+          <span class="muted">{{ (settings.quiet_start ~ '–' ~ settings.quiet_end) if settings.quiet_enabled else 'Off' }}</span></div>
         <div class="form-row"><div class="lbl"><b>Check interval</b><small>How often browsers look for new messages</small></div>
           <span class="muted">{{ settings.poll_seconds }} s</span></div>
         <div class="form-row"><a href="{{ url_for('settings_page') }}">Open Settings…</a></div>

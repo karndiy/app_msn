@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}Schedule{% endblock %}
+{% block heading %}Schedule{% endblock %}
+{% block content %}
+<div class="section">
+  <h2 class="section-title">New announcement</h2>
+  <form class="panel stack" method="post" id="schedForm">
+    <textarea name="text" maxlength="5000" placeholder="Message, e.g. ได้เวลาเข้าแถวแล้ว" required></textarea>
+    <div class="bar-row">
+      <label class="inline-label">Time <input type="time" name="time" required value="08:00"></label>
+      <div class="segmented" role="tablist">
+        <a href="#" class="active" data-mode="repeat">Repeat</a><a href="#" data-mode="once">One time</a>
+      </div>
+      <input type="hidden" name="mode" id="mode" value="repeat">
+    </div>
+    <div class="bar-row" id="daysRow">
+      <div class="day-picks">
+        {% for d in weekdays %}<label><input type="checkbox" name="days" value="{{ loop.index0 }}" {{ 'checked' if loop.index0 < 5 }}><span>{{ d }}</span></label>{% endfor %}
+      </div>
+      <button class="btn sm" type="button" data-days="0123456">Every day</button>
+      <button class="btn sm" type="button" data-days="01234">Mon–Fri</button>
+    </div>
+    <div class="bar-row" id="dateRow" hidden>
+      <label class="inline-label">Date <input type="date" name="on_date" min="{{ today }}" value="{{ today }}"></label>
+    </div>
+    <div class="bar-row">
+      <select name="lang" aria-label="Language">
+        {% for code, name in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == settings.default_lang }}>{{ name }}</option>{% endfor %}
+      </select>
+      <select name="voice" aria-label="Voice">
+        <option value="">Default voice</option><option value="female">Woman · หญิง</option><option value="male">Man · ชาย</option>
+      </select>
+      <select name="repeat" aria-label="Repeat">{% for n in range(1, repeat_max + 1) %}<option value="{{ n }}">Play {{ n }}×</option>{% endfor %}</select>
+      <span style="flex:1"></span>
+      <button class="btn primary" type="submit">{{ icon('clock') }} Schedule</button>
+    </div>
+  </form>
+  <p class="muted small" style="margin:8px 4px 0">Uses the Pi's clock ({{ now_hm }}). Announcements are spoken on the server speaker
+    {%- if settings.chime != 'none' %} after the {{ chimes[settings.chime]|lower }} chime{% endif %}
+    {%- if settings.quiet_enabled %}, except during quiet hours ({{ settings.quiet_start }}–{{ settings.quiet_end }}){% endif %}.</p>
+</div>
+
+<div class="section">
+  <h2 class="section-title">Announcements</h2>
+  <div class="panel">
+    {% if schedules %}
+    <table>
+      <thead><tr><th>Time</th><th>Message</th><th class="hide-sm">When</th><th class="hide-sm">Next</th><th></th></tr></thead>
+      <tbody>
+      {% for sch in schedules %}
+      {% set nxt = next_run(sch) if sch.enabled else none %}
+      <tr class="{{ '' if sch.enabled else 'disabled' }}">
+        <td><b>{{ sch.time }}</b></td>
+        <td>{{ sch.text|truncate(80) }}<div class="muted small">{{ languages.get(sch.lang, sch.lang) }}{{ ' · ' ~ {'male': 'Man', 'female': 'Woman'}.get(sch.voice, sch.voice) if sch.voice }}{{ ' · ' ~ sch.repeat ~ '×' if sch.repeat > 1 }}</div></td>
+        <td class="hide-sm">{{ days_label(sch) }}</td>
+        <td class="hide-sm muted">{{ nxt.strftime('%a %d %b %H:%M') if nxt else ('Done' if sch.on_date and sch.last_run else 'Off') }}</td>
+        <td><div class="row-actions">
+          <button class="btn sm" type="button" data-phrase="{{ url_for('schedule_run', sch_id=sch.id) }}" title="Speak it now">{{ icon('play') }} Now</button>
+          <form method="post" action="{{ url_for('schedule_toggle', sch_id=sch.id) }}">
+            <label class="switch" title="{{ 'On' if sch.enabled else 'Off' }}"><input type="checkbox" {{ 'checked' if sch.enabled }} onchange="this.form.submit()"><span></span></label>
+          </form>
+          <form method="post" action="{{ url_for('schedule_delete', sch_id=sch.id) }}" data-confirm="Delete this announcement?">
+            <button class="btn ghost icon sm danger" type="submit" title="Delete">{{ icon('trash') }}</button>
+          </form>
+        </div></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">No announcements yet. Add one above, e.g. a school bell or a lunch-break reminder.</div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const mode = document.getElementById('mode');
+  document.querySelectorAll('[data-mode]').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault();
+    document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('active', b === a));
+    mode.value = a.dataset.mode;
+    document.getElementById('daysRow').hidden = mode.value === 'once';
+    document.getElementById('dateRow').hidden = mode.value !== 'once';
+  }));
+  document.querySelectorAll('[data-days]').forEach((b) => b.addEventListener('click', () => {
+    document.querySelectorAll('input[name=days]').forEach((c) => { c.checked = b.dataset.days.includes(c.value); });
+  }));
+</script>
+{% endblock %}

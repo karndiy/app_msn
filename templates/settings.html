@@ -31,8 +31,49 @@
           {% for code, name in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == settings.default_lang }}>{{ name }}</option>{% endfor %}
         </select>
       </div>
+      {% for lang in ('th', 'en') %}
       <div class="form-row">
-        <div class="lbl"><b>Slow speech by default</b><small>Speak more slowly unless told otherwise</small></div>
+        <div class="lbl"><b>{{ languages[lang] }} voice</b>
+          <small>{{ 'Used for every ' ~ languages[lang] ~ ' message unless the API/MQTT payload sends "voice"' }}</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <select name="voice_{{ lang }}" id="voice_{{ lang }}">
+            {% for gender, label in (('female', 'Women · ผู้หญิง'), ('male', 'Men · ผู้ชาย')) %}
+            <optgroup label="{{ label }}">
+              {% for v in voices[lang] if v.gender == gender %}
+              <option value="{{ v.id }}" {{ 'selected' if v.id == settings['voice_' ~ lang] }}
+                      {{ 'disabled' if v.engine == 'Microsoft' and not edge_ok }}>{{ v.name }} · {{ v.engine }}</option>
+              {% endfor %}
+            </optgroup>
+            {% endfor %}
+          </select>
+          <button class="btn" type="button" data-preview="{{ lang }}" title="Play a sample in this browser">{{ icon('speaker-on') }} Preview</button>
+        </div>
+      </div>
+      {% endfor %}
+      <div class="form-row">
+        <div class="lbl"><b>About voices</b>
+          <small>Microsoft voices are online neural voices (internet required); if they can't be reached, Google is used.
+            {% if not edge_ok %}<span style="color:#ff3b30">edge-tts is not installed — only Google is available.</span>{% endif %}
+            Other languages always use Google.</small></div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Speed · ความเร็ว</b><small>For all voices and messages. Preview uses it too. 100% = normal</small></div>
+        <div style="display:flex; flex-direction:column; gap:6px; align-items:flex-end">
+          <div style="display:flex; gap:8px; align-items:center">
+            <input type="range" name="speech_speed" id="speechSpeed" min="{{ speed_min }}" max="{{ speed_max }}" step="5"
+                   value="{{ settings.speech_speed }}" list="speedTicks" aria-label="Speech speed">
+            <output id="speedOut" style="min-width:44px; text-align:right">{{ settings.speech_speed }}%</output>
+          </div>
+          <datalist id="speedTicks">{% for v, _ in speed_levels %}<option value="{{ v }}"></option>{% endfor %}</datalist>
+          <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end">
+            {% for v, label in speed_levels %}
+            <button class="btn" type="button" data-speed="{{ v }}" style="padding:2px 8px; font-size:11px">{{ label }} {{ v }}%</button>
+            {% endfor %}
+          </div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Slow speech by default</b><small>Slow = {{ (0.7 * 100)|int }}% of the speed above (the composer's "Slow" switch starts on)</small></div>
         <label class="switch"><input type="checkbox" name="default_slow" {{ 'checked' if settings.default_slow }}><span></span></label>
       </div>
     </div>
@@ -51,6 +92,24 @@
         <input type="range" name="server_volume" min="0" max="100" step="5" value="{{ settings.server_volume }}"
                oninput="this.nextElementSibling.value = this.value">
         <output>{{ settings.server_volume }}</output>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Chime</b><small>Played before every spoken message (not before audio/video links)</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <select name="chime" id="chime">
+            {% for key, label in chimes.items() %}<option value="{{ key }}" {{ 'selected' if settings.chime == key }}>{{ label }}</option>{% endfor %}
+          </select>
+          <button class="btn" type="button" id="previewChime" title="Play the chime in this browser">{{ icon('speaker-on') }} Preview</button>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>Quiet hours</b><small>Messages are still saved, just not played on the server. "Stop", "Replay" and "Play test" still work.</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <input type="time" name="quiet_start" value="{{ settings.quiet_start }}" aria-label="Quiet from">
+          <span class="muted">to</span>
+          <input type="time" name="quiet_end" value="{{ settings.quiet_end }}" aria-label="Quiet until">
+          <label class="switch"><input type="checkbox" name="quiet_enabled" {{ 'checked' if settings.quiet_enabled }}><span></span></label>
+        </div>
       </div>
       <div class="form-row">
         <div class="lbl"><b>Test speaker</b><small>Plays a short phrase on the server, not saved to history</small></div>
@@ -125,6 +184,19 @@
   </div>
 
   <div class="section">
+    <h2 class="section-title">Storage</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>Keep messages for</b><small>Older messages and their MP3 files are deleted automatically (checked every hour). 0 = keep forever.</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <input type="number" name="retention_days" min="0" max="3650" value="{{ settings.retention_days }}" style="width:80px">
+          <span class="muted">days</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section">
     <h2 class="section-title">Browser</h2>
     <div class="panel form-group">
       <div class="form-row">
@@ -154,6 +226,40 @@
       Speak.toast(d.message || d.error, r.ok ? 'success' : 'error');
     } catch { Speak.toast('Could not reach the server.', 'error'); }
     finally { b.disabled = false; }
+  });
+  const speedIn = document.getElementById('speechSpeed'), speedOut = document.getElementById('speedOut');
+  const showSpeed = () => { speedOut.value = speedIn.value + '%'; };
+  speedIn.addEventListener('input', showSpeed);
+  document.querySelectorAll('[data-speed]').forEach((b) => b.addEventListener('click', () => {
+    speedIn.value = b.dataset.speed; showSpeed();
+  }));
+  let previewAudio = null;
+  document.querySelectorAll('[data-preview]').forEach((b) => b.addEventListener('click', async () => {
+    const lang = b.dataset.preview;
+    b.disabled = true;
+    try {
+      const r = await fetch('{{ url_for('preview_voice') }}', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lang, voice: document.getElementById('voice_' + lang).value, speed: speedIn.value }),
+      });
+      const d = await r.json();
+      if (!r.ok) { Speak.toast(d.error, 'error'); return; }
+      previewAudio?.pause();
+      previewAudio = new Audio(d.url);
+      await previewAudio.play();
+    } catch { Speak.toast('Could not play the sample.', 'error'); }
+    finally { b.disabled = false; }
+  }));
+  document.getElementById('previewChime').addEventListener('click', async () => {
+    try {
+      const r = await fetch('{{ url_for('test_chime') }}', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chime: document.getElementById('chime').value }),
+      });
+      const d = await r.json();
+      if (!r.ok) { Speak.toast(d.error, 'error'); return; }
+      previewAudio?.pause(); previewAudio = new Audio(d.url); await previewAudio.play();
+    } catch { Speak.toast('Could not play the chime.', 'error'); }
   });
   document.getElementById('stopPlayer').addEventListener('click', async () => {
     try {

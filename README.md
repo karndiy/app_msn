@@ -11,6 +11,20 @@ python3 -m venv .venv
 Run as a boot service + Pi tuning: `sudo bash optimize_pi.sh` (add `--headless` to drop the desktop).
 Note: gTTS calls Google's TTS service, so internet access is required.
 
+## Voices (Thai / English, men & women)
+Choose them in **Settings → Voice**, with a **Preview** button for each:
+- Thai: Google (woman), Microsoft Premwadee (woman), Microsoft Niwat (man)
+- English: Google, Microsoft Jenny / Aria / Emma / Sonia (women), Guy / Andrew / Christopher / Ryan (men)
+
+Microsoft voices come from `edge-tts` (online; text is sent to Microsoft). If they can't be reached,
+the message is spoken with Google instead. Other languages always use Google.
+API and MQTT payloads can override per message: `"voice": "male"` / `"female"` (or `ชาย` / `หญิง`)
+or a voice id such as `th-TH-NiwatNeural`.
+
+**Speed:** Settings → Voice → Speed (50–200 %, quick levels Very slow 60 % … Very fast 150 %) applies to
+every voice; Preview plays at that speed. Per message: `"speed": 125`. `"slow": true` = 70 % of the speed.
+Microsoft voices change speed natively; Google audio is re-timed with ffmpeg (pitch kept).
+
 ## Auto-play new messages
 Every new message is spoken automatically:
 - **Server speaker** (Pi headphone jack / HDMI) via `ffplay`, one message at a time. Disable with `PLAY_ON_SERVER=0`.
@@ -20,7 +34,7 @@ Send a message from another program (needs an API key):
 ```bash
 curl -X POST http://appmsn.local/api/speak -H 'X-API-Key: <your-key>' \
      -H 'Content-Type: application/json' \
-     -d '{"text":"มีข้อความใหม่", "lang":"th", "slow":false}'
+     -d '{"text":"มีข้อความใหม่", "lang":"th", "slow":false, "voice":"male", "repeat":2}'
 ```
 `Authorization: Bearer <your-key>` also works. Missing or wrong key → `401`.
 
@@ -33,10 +47,37 @@ Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
 ```
 `GET /api/speeches?after_id=N` returns messages newer than id N.
 
+## Announcements (no login needed)
+- **Quick phrases** – save messages you use often (button name, text, language, man/woman voice,
+  repeat 1–5×). They show as one-click buttons on the Dashboard.
+- **Schedule** – speak a message at a set time: on chosen weekdays (Every day, Mon–Fri, …) or once on
+  a date. Uses the Pi's clock; checked every 15 s. "Now" speaks it immediately; the switch turns it on/off.
+  The Dashboard lists the next announcements.
+- **Chime** (Settings → Server speaker): Ding-dong, Bell or Beep before every spoken message, made
+  once with ffmpeg. Preview plays it in the browser.
+- **Quiet hours** (Settings → Server speaker): e.g. 22:00–07:00. Messages are still saved but not
+  played on the server; Stop / Replay / Play test still work.
+- **Repeat**: composer, phrases, schedules and API/MQTT `"repeat": 1-5`.
+- **Replay on server**: the ↻ button on any message in the feed or History.
+- **Stop** button in the toolbar on every page; the sidebar shows when the server is playing.
+- **Keep messages for N days** (Settings → Storage): older messages and MP3s are deleted hourly. 0 = forever.
+
+`GET /api/health` – status JSON (player, MQTT, ffmpeg, disk free) for monitoring.
+`GET /api/player` – `{"playing": true, "queued": 2}`.
+
+## Development
+```bash
+.venv/bin/pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q        # uses a temp database, no network, no sound
+```
+The Flask session secret is read from `SECRET_KEY`, else generated once into `.secret_key`.
+`APPMSN_DB` / `APPMSN_AUDIO` override the database and audio paths.
+
 ## Dashboard
 macOS-style UI with a collapsible left sidebar:
 - **Dashboard** – stats, 7-day chart, composer, live feed (auto-updates).
-- **History** – search, filter by language / source (Web, API), pagination.
+- **History** – search, filter by language / source (Web, API, MQTT), pagination.
+- **Quick phrases** / **Schedule** – see Announcements above.
 - **API Keys** – read-only list + usage examples (keys are managed with the CLI).
 - **Settings** – default language & speed, server speaker on/off, volume, test sound, browser check interval. Stored in SQLite (`settings` table).
 

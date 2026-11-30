@@ -74,7 +74,7 @@
      -H 'Content-Type: application/json' \
      -d '{"text": "มีข้อความใหม่เข้ามาครับ", "lang": "th"}'</pre>
     <p class="muted small" style="margin:10px 0 0">
-      <code>lang</code> and <code>slow</code> are optional; Settings defaults are used when omitted.
+      <code>lang</code>, <code>slow</code>, <code>voice</code> (<code>male</code>/<code>female</code> or a voice id) <code>speed</code> ({{ speed_min }}–{{ speed_max }} %) and <code>repeat</code> (1–{{ repeat_max }}, times the server plays it) are optional; Settings defaults are used when omitted.
       <code>Authorization: Bearer &lt;key&gt;</code> also works. Returns <code>201</code>, or <code>400</code>/<code>401</code> with an <code>error</code>.
     </p>
   </div>
@@ -98,6 +98,10 @@
       <thead><tr><th>Action</th><th>Payload (UTF-8)</th></tr></thead>
       <tbody>
         <tr><td><b>Speak</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "slow": false}</code></td></tr>
+        <tr><td><b>Speak (man)</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "voice": "male"}</code></td></tr>
+        <tr><td><b>Speak (speed)</b></td><td><code>{"text": "ประกาศด่วน", "lang": "th", "speed": 125}</code></td></tr>
+        <tr><td><b>Speak 3 times</b></td><td><code>{"text": "ประกาศด่วน", "lang": "th", "repeat": 3}</code></td></tr>
+        <tr><td><b>Speak (voice)</b></td><td><code>{"text": "Hello", "lang": "en", "voice": "en-GB-SoniaNeural"}</code></td></tr>
         <tr><td><b>Speak (plain)</b></td><td><code>สวัสดีครับ</code> <span class="muted">— default language &amp; speed</span></td></tr>
         <tr><td><b>Play audio</b></td><td><code>{"url": "https://host/song.mp3", "type": "audio", "title": "Song"}</code></td></tr>
         <tr><td><b>Play video</b></td><td><code>{"url": "https://host/clip.mp4", "type": "video"}</code></td></tr>
@@ -112,7 +116,12 @@
     <ul class="muted small" style="margin:6px 0 10px; padding-left:18px; line-height:1.7">
       <li><code>text</code> – message to speak.</li>
       <li><code>lang</code> – optional language code (<code>th</code>, <code>en</code>, <code>ja</code>…); Settings default when omitted.</li>
-      <li><code>slow</code> – optional <code>true</code>/<code>false</code>; Settings default when omitted.</li>
+      <li><code>slow</code> – optional <code>true</code>/<code>false</code> (70% of the speed); Settings default when omitted.</li>
+      <li><code>speed</code> – optional {{ speed_min }}–{{ speed_max }} = % of normal (e.g. <code>80</code> slower, <code>125</code> faster); Settings → Voice speed when omitted.</li>
+      <li><code>repeat</code> – optional 1–{{ repeat_max }}: how many times the server speaker plays it (default 1).</li>
+      <li><code>voice</code> – optional, Thai/English only: <code>male</code> | <code>female</code> (or <code>ชาย</code> | <code>หญิง</code>) or a voice id;
+        Settings → Voice when omitted. Voice ids:
+        {% for lang in ('th', 'en') %}{% for v in voices[lang] %}<code>{{ v.id }}</code>{{ ', ' if not loop.last }}{% endfor %}{{ '; ' if loop.first }}{% endfor %}.</li>
       <li><code>url</code> – http(s) link to play (<code>link</code> also works).</li>
       <li><code>type</code> – <code>tts</code> | <code>audio</code> | <code>video</code> | <code>stop</code> (<code>mode</code> also works); guessed when omitted.</li>
       <li><code>title</code> – optional name shown in History for a link.</li>
