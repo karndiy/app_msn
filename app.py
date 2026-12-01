@@ -1310,4 +1310,6 @@ if __name__ == "__main__":
     else:
         from waitress import serve  # production server, low memory on the Pi
         start_background()
-        serve(app, host="0.0.0.0", port=port, threads=4)
+        # Listen on IPv4 and IPv6: avahi advertises appmsn.local with an IPv6
+        # address too, and clients that try it first get "connection refused".
+        serve(app, listen=f"0.0.0.0:{port} [::]:{port}", threads=4)
