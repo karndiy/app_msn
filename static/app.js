@@ -119,11 +119,12 @@ const Speak = (() => {
 
   function makeRow(s) {
     const li = document.createElement('li');
-    li.className = 'row-item new';
+    li.className = `row-item new${s.category === 'noti' ? ` alert-${s.level}` : ''}`;
     li.dataset.id = s.id;
     li.dataset.audio = s.audio_url;
     li.dataset.kind = s.kind || 'tts';
     const SRC = { api: 'API', mqtt: 'MQTT', schedule: 'Schedule', phrase: 'Phrase' };
+    const LEVELS = { info: 'Info', warning: 'Warning', critical: 'Critical' };
     const link = s.local === false;   // played from a web link, no copy on the Pi
     li.innerHTML = `
       <button class="play" type="button" title="${esc(t('Play'))}" aria-label="${esc(t('Play'))}">${ICONS.play}</button>
@@ -131,6 +132,8 @@ const Speak = (() => {
         <p class="row-text">${esc(s.text)}</p>
         <div class="row-meta">
           <span class="tag ${SRC[s.source] ? s.source : 'web'}">${esc(t(SRC[s.source] || 'Web'))}</span>
+          ${s.category === 'noti' ? `<span class="tag noti lvl-${esc(s.level)}">${esc(t('Alert'))} · ${esc(t(LEVELS[s.level] || s.level))}</span>` : ''}
+          ${s.category === 'sms' ? `<span class="tag sms">SMS${s.sender ? ` · ${esc(s.sender)}` : ''}</span>` : ''}
           <span>${esc(s.lang_name)}${s.slow ? ` · ${esc(t('slow'))}` : ''}</span>
           <span>${esc(s.created_at.replace('T', ' '))}</span>
         </div>
@@ -164,8 +167,12 @@ const Speak = (() => {
         const limit = +feed.dataset.limit || 0;
         while (limit && feed.children.length > limit) feed.lastElementChild.remove();
         const empty = $('#empty'); if (empty) empty.hidden = true;
-      } else if (!fromSelf) {
+      } else if (!fromSelf && s.category !== 'noti') {
         toast(t('New message: {text}', { text: s.text.slice(0, 80) }), 'info');
+      }
+      if (s.category === 'noti' && !fromSelf) {   // alerts pop up on every open page
+        toast(t('Alert: {text}', { text: s.text.slice(0, 120) }), s.level === 'info' ? 'info' : 'error',
+              s.level === 'critical' ? 15000 : 8000);
       }
       if (auto && !isVideo) {  // videos play on the server screen; click the row to watch here
         if (!row) { row = document.createElement('li'); row.dataset.audio = s.audio_url; }

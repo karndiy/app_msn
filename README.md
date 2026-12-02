@@ -46,6 +46,23 @@ Every new message is spoken automatically:
 - **Server speaker** (Pi headphone jack / HDMI) via `ffplay`, one message at a time. Disable with `PLAY_ON_SERVER=0`.
 - **Browser**: click **Auto-play** once; the page checks for new messages every 2 s and plays them in order.
 
+## Standard message format (MQTT and API)
+One JSON format for every system, on the MQTT topic or `POST /api/message` (API key); defined in
+`messages.py`, with a builder on the **API Keys** page:
+```json
+{"type": "text", "text": "สวัสดีครับ", "lang": "th"}
+{"type": "link", "url": "http://nas.local/bell.mp3", "title": "Bell", "repeat": 2}
+{"type": "noti", "text": "Server is down", "title": "NAS", "level": "info|warning|critical", "sound": "alarm"}
+{"type": "sms",  "text": "ถึงแล้วครับ", "from": "0812345678", "name": "Somchai"}
+{"type": "stop"}
+```
+`noti` plays an alert sound first (by level: Ding-dong / Bell / Alarm, or `sound`), speaks the title and
+text, is highlighted in History and pops up in open browsers; `critical` also plays in quiet hours.
+`sms` reads "SMS from <name or number>: <text>" and keeps the sender. History stores `category`
+(`noti` / `sms`), `level` and `sender`, with Alert / SMS filters. `/api/speak` accepts the same format;
+plain text, plain links and JSON without `type` still work.
+Sender: `mqtt_speak_sender.py "Server down" --noti --level critical`, `... --sms-from 0812345678`.
+
 Send a message from another program (needs an API key):
 ```bash
 curl -X POST http://appmsn.local/api/speak -H 'X-API-Key: <your-key>' \

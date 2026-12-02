@@ -10,7 +10,7 @@
     {% for code, name in languages.items() %}<option value="{{ code }}" {{ 'selected' if code == lang }}>{{ _(name) }}</option>{% endfor %}
   </select>
   <div class="segmented" role="tablist">
-    {% for val, label in [('', 'All'), ('web', 'Web'), ('api', 'API'), ('mqtt', 'MQTT'), ('schedule', 'Schedule'), ('phrase', 'Phrase')] %}
+    {% for val, label in [('', 'All'), ('web', 'Web'), ('api', 'API'), ('mqtt', 'MQTT'), ('schedule', 'Schedule'), ('phrase', 'Phrase'), ('noti', 'Alert'), ('sms', 'SMS')] %}
       <a href="{{ url_for('history', q=q or None, lang=lang or None, source=val or None) }}" class="{{ 'active' if source == val }}">{{ _(label) }}</a>
     {% endfor %}
   </div>

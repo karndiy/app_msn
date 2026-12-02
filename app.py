@@ -31,6 +31,7 @@ except ImportError:  # app still works with Google only
 
 import docs
 from i18n import UI_LANGS, js_strings, translate
+from messages import FIELDS as MESSAGE_FIELDS, PayloadError, normalize
 from mqtt_sub import MqttSubscriber, guess_kind, is_link
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -42,11 +43,13 @@ HISTORY_PAGE_SIZE = 20
 REPEAT_MAX = 5           # play a message up to 5 times in a row on the server
 SCHEDULER_TICK = 15      # seconds between schedule checks
 WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-CHIMES = {"none": "None", "dingdong": "Ding-dong", "bell": "Bell (3 notes)", "beep": "Short beep"}
+CHIMES = {"none": "None", "dingdong": "Ding-dong", "bell": "Bell (3 notes)", "beep": "Short beep",
+          "alarm": "Alarm"}
 # (frequency Hz, seconds) notes for each chime, generated once with ffmpeg
 CHIME_NOTES = {"dingdong": [(784, .45), (622, .8)],
                "bell": [(523, .3), (659, .3), (784, .7)],
-               "beep": [(1000, .25)]}
+               "beep": [(1000, .25)],
+               "alarm": [(880, .22), (660, .22)] * 4}
 
 LANGUAGES = {
     "th": "Thai",
@@ -123,6 +126,8 @@ DEFAULT_SETTINGS = {
     "mqtt_client_id": "",
 }
 SOURCES = {"web": "Web", "api": "API", "mqtt": "MQTT", "schedule": "Schedule", "phrase": "Phrase"}
+CATEGORIES = {"noti": "Alert", "sms": "SMS"}     # standard message types kept in History
+LEVEL_LABELS = {"info": "Info", "warning": "Warning", "critical": "Critical"}
 THEMES = {"light": "Light", "warm": "Warm", "dark": "Dark", "system": "System"}
 
 try:
@@ -219,6 +224,10 @@ def init_db():
             db.execute("ALTER TABLE speeches ADD COLUMN speed INTEGER NOT NULL DEFAULT 100")
         if "voice" not in cols:  # voice id actually used (see VOICES); '' = Google
             db.execute("ALTER TABLE speeches ADD COLUMN voice TEXT NOT NULL DEFAULT ''")
+        if "category" not in cols:  # '' | noti | sms  (standard message type, see messages.py)
+            db.execute("ALTER TABLE speeches ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+            db.execute("ALTER TABLE speeches ADD COLUMN level TEXT NOT NULL DEFAULT ''")
+            db.execute("ALTER TABLE speeches ADD COLUMN sender TEXT NOT NULL DEFAULT ''")
         db.execute("CREATE INDEX IF NOT EXISTS idx_speeches_created ON speeches(created_at)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_speeches_source ON speeches(source)")
         db.execute(
@@ -313,6 +322,7 @@ def save_settings(values):
 def inject_globals():
     last_id = get_db().execute("SELECT COALESCE(MAX(id), 0) FROM speeches").fetchone()[0]
     return {"settings": get_settings(), "languages": LANGUAGES, "themes": THEMES,
+            "categories": CATEGORIES, "level_labels": LEVEL_LABELS, "message_fields": MESSAGE_FIELDS,
             "sources": SOURCES, "last_id": last_id, "voices": VOICES,
             "edge_ok": edge_tts is not None, "speed_levels": SPEED_LEVELS,
             "speed_min": SPEED_MIN, "speed_max": SPEED_MAX, "chimes": CHIMES,
@@ -360,7 +370,7 @@ PASSWORD_MIN = 6
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 
 # Who may open what. Everything not listed needs a logged-in user (role "user" or "admin").
-PUBLIC_ENDPOINTS = {"static", "login", "setup", "set_lang", "api_health", "api_speak", "api_play"}  # api_*: API key
+PUBLIC_ENDPOINTS = {"static", "login", "setup", "set_lang", "api_health", "api_speak", "api_play", "api_message"}  # api_*: API key
 ADMIN_ENDPOINTS = {
     "keys", "settings_page", "test_sound", "preview_voice", "test_chime", "mqtt_status",
     "phrase_delete", "schedule_toggle", "schedule_run", "schedule_delete", "delete",
@@ -696,13 +706,14 @@ def chime_file(name):
     return path
 
 
-def play_on_server(target, kind="tts", force=False, repeat=1, chime=None):
+def play_on_server(target, kind="tts", force=False, repeat=1, chime=None, ignore_quiet=False):
     """Queue a file path or http(s) link for the server speaker/screen. Returns True if queued.
-    Spoken messages get the chosen chime first; `repeat` plays it several times."""
+    Spoken messages get the chosen chime first; `repeat` plays it several times.
+    `ignore_quiet` (critical alerts) plays during quiet hours but still respects the speaker switch."""
     s = get_settings()
     if not (s["play_on_server"] or force) or not FFPLAY:
         return False
-    if not force and in_quiet_hours(s):
+    if not (force or ignore_quiet) and in_quiet_hours(s):
         return False
     global _player_started
     with _player_lock:
@@ -826,6 +837,13 @@ def parse_repeat(value):
 
 def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=None, repeat=1):
     """Validate, synthesize, store, and queue playback. Returns the DB row."""
+    return speak_message(text, lang, slow, source, voice, speed, repeat)[0]
+
+
+def speak_message(text, lang=None, slow=None, source="web", voice=None, speed=None, repeat=1,
+                  spoken=None, category="", level="", sender="", chime=None, ignore_quiet=False):
+    """create_speech with the extras of the standard message types. `text` is what History
+    shows, `spoken` (default: text) is what the voice says. Returns (row, queued)."""
     s = get_settings()
     lang = lang or s["default_lang"]
     slow = s["default_slow"] if slow is None else slow
@@ -842,20 +860,22 @@ def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=No
     speed = clamp_speed(speed * SLOW_FACTOR if slow else speed)
     filename = f"{uuid.uuid4().hex}.mp3"
     try:
-        used = synthesize(text, lang, speed, voice_id, os.path.join(AUDIO_DIR, filename))
+        used = synthesize(spoken or text, lang, speed, voice_id, os.path.join(AUDIO_DIR, filename))
     except Exception as exc:  # network errors, gTTS API errors
         app.logger.exception("TTS failed")
         raise SpeechError(_("Could not generate speech: {error}", error=exc)) from exc
 
     db = get_db()
     cur = db.execute(
-        "INSERT INTO speeches (text, lang, slow, filename, created_at, source, voice, speed) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (text, lang, int(slow), filename, now_iso(), source, "" if used == GOOGLE else used, speed),
+        "INSERT INTO speeches (text, lang, slow, filename, created_at, source, voice, speed, "
+        "category, level, sender) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (text, lang, int(slow), filename, now_iso(), source, "" if used == GOOGLE else used, speed,
+         category, level, sender),
     )
     db.commit()
-    play_on_server(os.path.join(AUDIO_DIR, filename), repeat=repeat)
-    return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone()
+    queued = play_on_server(os.path.join(AUDIO_DIR, filename), repeat=repeat, chime=chime,
+                            ignore_quiet=ignore_quiet)
+    return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone(), queued
 
 
 MAX_URL_LEN = 2000
@@ -994,23 +1014,59 @@ def create_link(url, kind=None, title=None, source="mqtt", repeat=1):
     return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone(), queued
 
 
+def _in_lang(text, lang, **kw):
+    """Words the Pi says around a message, in the message's language (Thai or English)."""
+    return translate(text, "th" if lang == "th" else "en", **kw)
+
+
+def handle_message(p, source):
+    """Act on a message in the standard shape (messages.normalize). Returns (row, queued);
+    row is None for "stop". Raises SpeechError."""
+    if p["kind"] == "stop":
+        stop_playback()
+        return None, True
+    repeat = parse_repeat(p.get("repeat"))
+    if p["kind"] in ("audio", "video"):
+        return create_link(p["url"], p["kind"], p["title"], source=source, repeat=repeat)
+    speech = dict(lang=p.get("lang"), slow=p.get("slow"), source=source, voice=p.get("voice"),
+                  speed=parse_speed(p.get("speed")), repeat=repeat)
+    if p["kind"] == "tts":
+        return speak_message(p["text"], **speech)
+    lang = p.get("lang") or get_settings()["default_lang"]
+    if p["kind"] == "noti":
+        if p["sound"] not in CHIMES:
+            raise SpeechError(_("Unknown sound. Use one of: {names}", names=", ".join(CHIMES)))
+        shown = f"{p['title']}: {p['text']}" if p["title"] else p["text"]
+        lead = {"critical": "Urgent alert", "warning": "Warning"}.get(p["level"])
+        spoken = f"{_in_lang(lead, lang)}. {shown}" if lead else shown
+        return speak_message(shown, spoken=spoken, category="noti", level=p["level"],
+                             chime=p["sound"], ignore_quiet=p["level"] == "critical", **speech)
+    # sms: say who it is from; digits one by one so a phone number is read clearly
+    number, name = p["sender"], p["name"]
+    who = name or " ".join(ch for ch in number if ch.isdigit() or ch == "+")
+    sender = f"{name} ({number})" if name and number else (name or number)
+    spoken = (_in_lang("SMS from {who}", lang, who=who) if who else _in_lang("New SMS", lang)) + f": {p['text']}"
+    return speak_message(p["text"], spoken=spoken, category="sms", sender=sender, **speech)
+
+
+def message_summary(row, queued):
+    """One line for the MQTT status / logs."""
+    if row is None:
+        return "stop playback"
+    what = row["category"] or row["kind"]
+    how = []
+    if row["kind"] != "tts":
+        how.append("saved copy" if is_local(row) else "streamed")
+    if not queued:
+        how.append("not played: speaker off or quiet hours")
+    details = f" ({', '.join(how)})" if how else ""
+    return f"{what} #{row['id']}{details}: {row['text'][:60]}"
+
+
 def handle_mqtt_payload(p):
     """Called on the MQTT worker thread with a parsed payload. Returns a short summary for the status."""
     with app.app_context():
-        if p["kind"] == "stop":
-            stop_playback()
-            return "stop playback"
-        if p["kind"] == "tts":
-            row = create_speech(p["text"], p["lang"], p["slow"], source="mqtt",
-                                voice=p.get("voice"), speed=parse_speed(p.get("speed")),
-                                repeat=parse_repeat(p.get("repeat")))
-            return f"{row['kind']} #{row['id']}: {row['text'][:60]}"
-        row, queued = create_link(p["url"], p["kind"], p["title"], source="mqtt",
-                                  repeat=parse_repeat(p.get("repeat")))
-        how = "saved copy" if is_local(row) else "streamed"
-        if not queued:
-            how += ", not played: speaker off or quiet hours"
-        return f"{row['kind']} #{row['id']} ({how}): {row['text'][:60]}"
+        return message_summary(*handle_message(p, "mqtt"))
 
 
 mqtt_client = MqttSubscriber(handle_mqtt_payload, app.logger)
@@ -1058,6 +1114,9 @@ def to_dict(row):
         "delete_url": url_for("delete", speech_id=row["id"]),
         "replay_url": url_for("replay", speech_id=row["id"]),
         "local": is_local(row),
+        "category": row["category"],
+        "level": row["level"],
+        "sender": row["sender"],
     }
 
 
@@ -1113,6 +1172,9 @@ def history():
         params.append(lang)
     if source in SOURCES:
         where.append("source = ?")
+        params.append(source)
+    elif source in CATEGORIES:                  # Alert / SMS filter
+        where.append("category = ?")
         params.append(source)
     clause = f"WHERE {' AND '.join(where)}" if where else ""
 
@@ -1593,24 +1655,38 @@ def help_page():
 
 
 # ---------- Actions / API ----------
-def _link_json(source, data):
-    try:
-        row, queued = create_link(data.get("url") or data.get("link"), data.get("type") or None,
-                                  data.get("title"), source=source,
-                                  repeat=parse_repeat(data.get("repeat")))
-    except SpeechError as exc:
-        return jsonify(error=str(exc)), 400
+def _played_json(row, queued, status=201):
     out = to_dict(row)
     out["played_on_server"] = queued
     out["message"] = (_("Playing on the server: {title}", title=row["text"][:60]) if queued else
                       _("Saved, but not played on the server speaker (it is off or in quiet hours)."))
-    return jsonify(out), 201
+    return jsonify(out), status
+
+
+def _message_json(source, data):
+    """The standard message format (messages.py) from the HTTP API."""
+    try:
+        row, queued = handle_message(normalize(data), source)
+    except (PayloadError, SpeechError) as exc:
+        return jsonify(error=_(str(exc))), 400
+    if row is None:
+        return jsonify(ok=True, message=_("Stopped playback and cleared the queue.")), 200
+    return _played_json(row, queued)
+
+
+def _link_json(source, data):
+    kind = str(data.get("type") or "").lower()
+    try:
+        row, queued = create_link(data.get("url") or data.get("link"), kind if kind in ("audio", "video") else None,
+                                  data.get("title"), source=source,
+                                  repeat=parse_repeat(data.get("repeat")))
+    except SpeechError as exc:
+        return jsonify(error=str(exc)), 400
+    return _played_json(row, queued)
 
 
 def _speak_json(source):
     data = request.get_json(silent=True) or request.form
-    if source == "api" and (data.get("url") or data.get("link")):
-        return _link_json(source, data)
     slow = data.get("slow")
     if isinstance(slow, str):
         slow = slow.lower() in ("1", "true", "on", "yes")
@@ -1660,15 +1736,19 @@ def api_play():
     return _link_json("api", data)
 
 
+@app.post("/api/message")
+@require_api_key
+def api_message():
+    """For other programs, the standard message format (same as MQTT). Header X-API-Key: <key>.
+    {"type": "text" | "link" | "noti" | "sms" | "stop", ...}: see messages.py and the API Keys page."""
+    return _message_json("api", request.get_json(silent=True) or request.form)
+
+
 @app.post("/api/speak")
 @require_api_key
 def api_speak():
-    """For other programs. Header X-API-Key: <key>.
-    Body: {"text": "...", "lang": "th", "slow": false, "voice": "male" | "female" | "<voice id>",
-           "speed": 50-200 (% of normal), "repeat": 1-5}
-    or a link to play: {"url": "https://host/song.mp3", "title": "Song", "type": "audio" | "video",
-           "repeat": 1-5}"""
-    return _speak_json("api")
+    """Older name for /api/message (kept for existing programs): text, links and every type."""
+    return _message_json("api", request.get_json(silent=True) or request.form)
 
 
 @app.get("/api/speeches")

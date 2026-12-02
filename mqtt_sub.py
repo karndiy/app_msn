@@ -1,18 +1,11 @@
 """MQTT / MQTTS subscriber: turns incoming messages into speech or media playback.
 
-Payload formats accepted on the subscribed topic:
+Payloads accepted on the subscribed topic:
   plain text            สวัสดี                              -> speak it (default language)
   plain link            https://host/song.mp3               -> play it (audio/video by extension)
-  JSON text             {"text": "Hello", "lang": "en", "slow": false, "voice": "male"}
-                        voice (optional, th/en): male | female | ชาย | หญิง | a voice id
-                        such as th-TH-NiwatNeural; default = voice chosen in Settings
-                        speed (optional): 50-200 = % of normal; default = Settings speed
-                        repeat (optional): 1-5 = times the server plays it
-  JSON link             {"url": "https://host/song.mp3", "title": "Song", "repeat": 2}
-                        audio links are downloaded first (checked, kept for replay);
-                        type audio | video is guessed from the extension when omitted
-  JSON stop             {"type": "stop"}                    -> stop playback, clear queue
-"type" may also be sent as "mode"; values: tts | audio | video | link | stop.
+  JSON                  the standard message format, the same as POST /api/message:
+                        {"type": "text" | "link" | "noti" | "sms" | "stop", ...}
+                        see messages.py (and the API Keys page) for the fields of each type
 
 Messages are handled one at a time on a worker thread, in the order they arrive, so a slow
 download or speech service never blocks the MQTT connection. "stop" is handled at once and
@@ -24,37 +17,22 @@ import ssl
 import threading
 import uuid
 from datetime import datetime
-from urllib.parse import urlparse
 
 import paho.mqtt.client as mqtt
 from paho.mqtt.enums import CallbackAPIVersion
 
-VIDEO_EXTS = (".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".ts", ".m3u8", ".flv", ".wmv")
-
-
-class PayloadError(ValueError):
-    pass
-
-
-def is_link(s):
-    p = urlparse(s.strip())
-    return p.scheme in ("http", "https") and bool(p.netloc) and " " not in s.strip()
-
-
-def guess_kind(url):
-    path = urlparse(url).path.lower()
-    return "video" if path.endswith(VIDEO_EXTS) else "audio"
+from messages import PayloadError, guess_kind, is_link, normalize  # noqa: F401 (re-exported)
 
 
 def parse_payload(raw: bytes) -> dict:
-    """Return {"kind": tts|audio|video|stop, ...}. Raises PayloadError."""
+    """Bytes from MQTT -> a message in the standard shape (see messages.py). Raises PayloadError.
+    Plain text is spoken; a plain http(s) link is played; JSON uses the standard format."""
     try:
         text = raw.decode("utf-8").strip()
     except UnicodeDecodeError as exc:
         raise PayloadError("Payload is not UTF-8 text") from exc
     if not text:
         raise PayloadError("Empty payload")
-
     data = None
     if text[0] in "{[":
         try:
@@ -62,32 +40,8 @@ def parse_payload(raw: bytes) -> dict:
         except json.JSONDecodeError:
             data = None  # treat as plain text
     if data is None:
-        if is_link(text):
-            return {"kind": guess_kind(text), "url": text, "title": text, "repeat": None}
-        return {"kind": "tts", "text": text, "lang": None, "slow": None}
-    if not isinstance(data, dict):
-        raise PayloadError("JSON payload must be an object")
-
-    kind = str(data.get("type") or data.get("mode") or "").lower().strip()
-    url = (data.get("url") or data.get("link") or "").strip()
-    if kind == "stop":
-        return {"kind": "stop"}
-    if url or kind in ("audio", "video", "link", "url", "media"):
-        if not url or not is_link(url):
-            raise PayloadError("'url' must be an http(s) link")
-        if kind not in ("audio", "video"):
-            kind = guess_kind(url)
-        return {"kind": kind, "url": url, "title": str(data.get("title") or data.get("text") or url),
-                "repeat": data.get("repeat")}
-    if kind not in ("", "tts", "text"):
-        raise PayloadError(f"Unknown type '{kind}'")
-    slow = data.get("slow")
-    if isinstance(slow, str):
-        slow = slow.lower() in ("1", "true", "on", "yes")
-    return {"kind": "tts", "text": data.get("text") or "", "lang": data.get("lang"),
-            "slow": None if slow is None else bool(slow),
-            "voice": data.get("voice") or data.get("gender"), "speed": data.get("speed"),
-            "repeat": data.get("repeat")}
+        data = {"url": text} if is_link(text) else {"text": text}
+    return normalize(data)
 
 
 class MqttSubscriber:

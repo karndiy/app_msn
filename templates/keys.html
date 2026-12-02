@@ -66,6 +66,54 @@
   </div>
 </div>
 
+<div class="section" id="standard">
+  <h2 class="section-title">{{ _('Standard message (MQTT and API)') }}</h2>
+  <div class="panel panel-pad">
+    <p class="muted small" style="margin:0 0 12px">
+      {{ _('One format for every system: publish it on the MQTT topic, or POST it to {path} with an API key. Pick a type, fill in the fields and copy the result.', path='/api/message') }}
+    </p>
+    <div class="segmented" id="pbTypes" role="tablist" aria-label="{{ _('Message type') }}">
+      {% for t, label in [('text', 'Text'), ('link', 'Link'), ('noti', 'Alert'), ('sms', 'SMS'), ('stop', 'Stop')] %}
+      <a href="#standard" data-type="{{ t }}" class="{{ 'active' if loop.first }}" role="tab">{{ _(label) }}</a>
+      {% endfor %}
+    </div>
+    <p class="muted small" id="pbHelp" style="margin:10px 0 0"></p>
+    <div class="pb-fields" id="pbFields"></div>
+
+    <div class="pb-out">
+      <div class="pb-head"><b>JSON</b><button class="btn sm" type="button" data-copy="pbJson">{{ _('Copy') }}</button></div>
+      <pre class="code" id="pbJson"></pre>
+      <div class="pb-head"><b>{{ _('HTTP API') }}</b><button class="btn sm" type="button" data-copy="pbCurl">{{ _('Copy') }}</button></div>
+      <pre class="code" id="pbCurl"></pre>
+      <div class="pb-head"><b>MQTT</b><button class="btn sm" type="button" data-copy="pbMqtt">{{ _('Copy') }}</button></div>
+      <pre class="code" id="pbMqtt"></pre>
+    </div>
+  </div>
+
+  <div class="panel" style="margin-top:12px">
+    <table>
+      <thead><tr><th>{{ _('Type') }}</th><th>{{ _('What happens') }}</th><th>{{ _('Fields') }}</th></tr></thead>
+      <tbody>
+      {% for t, label, what in [
+          ('text', 'Text', 'Speaks the text on the Pi.'),
+          ('link', 'Link', 'Downloads the MP3 (or plays the video / radio link) on the Pi.'),
+          ('noti', 'Alert', 'Alert sound, then the title and text are spoken; highlighted in History and shown as a pop-up in open browsers. critical also plays during quiet hours.'),
+          ('sms', 'SMS', 'Reads an incoming SMS aloud: "SMS from <name or number>: <text>". The sender is kept in History.'),
+          ('stop', 'Stop', 'Stops playback at once and clears the queue.')] %}
+      <tr>
+        <td><code>{{ t }}</code><div class="muted small">{{ _(label) }}</div></td>
+        <td class="small">{{ _(what) }}</td>
+        <td class="small">{% for f, req, note in message_fields[t] %}<code>{{ f }}</code>{% if req %} <b>*</b>{% endif %} <span class="muted">{{ _(note) }}</span>{{ '' if loop.last else '<br>'|safe }}{% else %}<span class="muted">–</span>{% endfor %}</td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small" style="margin:8px 4px 0">
+    {{ _('* required. Missing fields use the Settings defaults. Older payloads still work: plain text, a plain link, and JSON without "type".') }}
+  </p>
+</div>
+
 <div class="section">
   <h2 class="section-title">{{ _('Send a message') }}</h2>
   <div class="panel panel-pad">
@@ -166,4 +214,98 @@ python3 mqtt_speak_sender.py ... --url http://nas.local/download/bell.mp3 --titl
     </p>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+  const FIELDS = {{ message_fields|tojson }};
+  const NOTES = {{ {'text': _('message to speak'), 'url': _('http(s) link to an MP3 (or video)'), 'title': _('Title'),
+                    'from': _('Phone number'), 'name': _('Sender name')}|tojson }};
+  const EXAMPLE = {
+    text: { text: 'มีข้อความใหม่เข้ามาครับ', lang: 'th' },
+    link: { url: 'http://nas.local/download/bell.mp3', title: 'Bell' },
+    noti: { text: 'Server is down', title: 'NAS', level: 'critical' },
+    sms: { text: 'ถึงแล้วครับ', from: '0812345678', name: 'Somchai' },
+    stop: {},
+  };
+  const HELP = {{ {'text': _('Speaks the text on the Pi.'),
+                   'link': _('Downloads the MP3 (or plays the video / radio link) on the Pi.'),
+                   'noti': _('Alert sound, then the title and text are spoken; highlighted in History and shown as a pop-up in open browsers. critical also plays during quiet hours.'),
+                   'sms': _('Reads an incoming SMS aloud: "SMS from <name or number>: <text>". The sender is kept in History.'),
+                   'stop': _('Stops playback at once and clears the queue.')}|tojson }};
+  const CHOICES = {
+    lang: [''].concat({{ languages|list|tojson }}),
+    voice: ['', 'female', 'male'],
+    level: ['info', 'warning', 'critical'],
+    sound: [''].concat({{ chimes|list|tojson }}),
+    repeat: ['', '1', '2', '3', '4', '5'],
+    slow: ['', 'true', 'false'],
+  };
+  const HOST = {{ host_url|tojson }};
+  const MQTT = {{ {'host': mqtt.mqtt_host or '<broker>', 'port': mqtt.mqtt_port, 'tls': mqtt.mqtt_tls,
+                   'user': mqtt.mqtt_username or '<user>', 'topic': mqtt.mqtt_topic or 'appmsn/speak'}|tojson }};
+  const $ = (s) => document.querySelector(s);
+  let type = 'text';
+
+  function field(name, required, note) {
+    const id = `pb_${name}`;
+    const label = `<label for="${id}"><code>${name}</code>${required ? ' <b>*</b>' : ''}</label>`;
+    const value = EXAMPLE[type][name] ?? '';
+    let input;
+    if (CHOICES[name]) {
+      input = `<select id="${id}" data-f="${name}">` + CHOICES[name].map((v) =>
+        `<option value="${v}" ${String(v) === String(value) ? 'selected' : ''}>${v === '' ? '—' : v}</option>`).join('') + '</select>';
+    } else {
+      input = `<input type="text" id="${id}" data-f="${name}" placeholder="${NOTES[name] || note}">`;
+    }
+    return `<div class="pb-field">${label}${input}</div>`;
+  }
+
+  function render() {
+    document.querySelectorAll('#pbTypes a').forEach((a) => a.classList.toggle('active', a.dataset.type === type));
+    $('#pbHelp').textContent = HELP[type];
+    $('#pbFields').innerHTML = FIELDS[type].filter(([f]) => f !== 'type').map((x) => field(...x)).join('');
+    document.querySelectorAll('#pbFields input').forEach((i) => { i.value = EXAMPLE[type][i.dataset.f] ?? ''; });
+    update();
+  }
+
+  function shq(s) { return `'${s.replace(/'/g, `'\\''`)}'`; }
+
+  function update() {
+    const msg = { type };
+    document.querySelectorAll('#pbFields [data-f]').forEach((el) => {
+      const v = el.value.trim();
+      if (v === '') return;
+      const f = el.dataset.f;
+      msg[f] = f === 'repeat' || f === 'speed' ? (Number(v) || v) : f === 'slow' ? v === 'true' : v;
+    });
+    const json = JSON.stringify(msg);
+    $('#pbJson').textContent = JSON.stringify(msg, null, 2);
+    $('#pbCurl').textContent = `curl -X POST ${HOST}/api/message \\\n  -H 'X-API-Key: <your-key>' -H 'Content-Type: application/json' \\\n  -d ${shq(json)}`;
+    $('#pbMqtt').textContent = `mosquitto_pub -h ${MQTT.host} -p ${MQTT.port}${MQTT.tls ? ' --capath /etc/ssl/certs' : ''} \\\n  -u ${shq(MQTT.user)} -P '<password>' -q 1 \\\n  -t ${shq(MQTT.topic)} \\\n  -m ${shq(json)}`;
+  }
+
+  document.querySelectorAll('#pbTypes a').forEach((a) => a.addEventListener('click', (e) => {
+    e.preventDefault(); type = a.dataset.type; render();
+  }));
+  $('#pbFields').addEventListener('input', update);
+  $('#pbFields').addEventListener('change', update);
+
+  // Copy: the page is plain http on the LAN, where navigator.clipboard is not allowed, so fall back.
+  document.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    const text = document.getElementById(b.dataset.copy).textContent;
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch {
+      const ta = Object.assign(document.createElement('textarea'), { value: text });
+      document.body.append(ta); ta.select();
+      try { ok = document.execCommand('copy'); } catch {}
+      ta.remove();
+    }
+    const old = b.textContent; b.textContent = ok ? {{ _('Copied')|tojson }} : {{ _('Select and copy')|tojson }};
+    setTimeout(() => { b.textContent = old; }, 1500);
+  }));
+  render();
+})();
+</script>
 {% endblock %}
