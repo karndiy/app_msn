@@ -51,6 +51,7 @@ interface language; use the **English / ไทย** switch at the top right to r
 | Part | What it does |
 |---|---|
 | **New message** | Type text, choose language, voice (default / woman / man), how many times to play (1–5×) and **Slow**, then **Speak** (or Ctrl + Enter). |
+| **Play from link** | Paste a link to an MP3 (e.g. `https://example.com/song.mp3`), add a name if you like, choose 1–5×, then **Play**. The Pi plays it; MP4 and other video links play full screen on the Pi. |
 | **Quick phrases** | Your saved phrases as buttons. One click speaks it. |
 | **Live feed** | The latest messages. ▶ plays in the browser, ↻ plays again on the Pi speaker, ⬇ downloads the MP3, 🗑 deletes. |
 | **Last 7 days** | Messages per day. |
@@ -106,6 +107,13 @@ curl -X POST http://appmsn.local/api/speak \
   -d '{"text": "มีข้อความใหม่", "lang": "th", "voice": "female", "repeat": 2}'
 ```
 Optional fields: `lang`, `voice` (`male` / `female` / voice id), `speed` (50–200), `slow`, `repeat` (1–5).
+
+Play an MP3 link instead of speaking text:
+```bash
+curl -X POST http://appmsn.local/api/speak \
+  -H 'X-API-Key: <your-key>' -H 'Content-Type: application/json' \
+  -d '{"url": "https://example.com/song.mp3", "title": "Song", "repeat": 1}'
+```
 The **API Keys** page lists all fields and examples.
 
 ### MQTT
@@ -120,6 +128,7 @@ Turn on **Settings → MQTT subscriber** and enter the broker, port, login and t
 |---|---|
 | No sound from the Pi | Settings → Server speaker is on? Volume > 0? Not in quiet hours? Try **Play test**. |
 | No sound in the browser | Click **Auto-play** once (browsers block sound until you click). |
+| A link doesn't play | The link must start with `http://` or `https://` and point straight to the file (try opening it in a browser). The Pi must be able to reach that address. |
 | "Could not generate speech" | The Pi needs internet (Google / Microsoft voices are online). |
 | Microsoft voice sounds like Google | Microsoft was unreachable, so Google was used instead. Check the internet. |
 | Announcement didn't play | Is it switched on? Is the Pi's clock right? Was the app running at that time? Quiet hours? |
