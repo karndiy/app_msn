@@ -2,6 +2,7 @@
 import asyncio
 import functools
 import hashlib
+import mimetypes
 import os
 import queue
 import re
@@ -14,10 +15,12 @@ import time
 import uuid
 from datetime import date, datetime, timedelta
 from importlib.metadata import PackageNotFoundError, version as pkg_version
+from urllib.parse import urlparse
 
 import click
 from flask import (Flask, abort, flash, g, has_request_context, jsonify, make_response,
                    redirect, render_template, request, send_from_directory, session, url_for)
+import requests
 from gtts import gTTS
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -856,10 +859,105 @@ def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=No
 
 
 MAX_URL_LEN = 2000
+LINK_MAX_BYTES = 50 * 1024 * 1024       # bigger downloads are streamed instead
+LINK_TIMEOUT = (5, 20)                  # seconds: connect, between chunks
+LINK_TOTAL_SECONDS = 60
+AUDIO_TYPES = {"audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/x-mpeg": ".mp3", "audio/aac": ".aac",
+               "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/ogg": ".ogg", "audio/opus": ".ogg",
+               "audio/wav": ".wav", "audio/x-wav": ".wav", "audio/wave": ".wav", "audio/flac": ".flac",
+               "audio/x-flac": ".flac", "audio/webm": ".webm"}
+AUDIO_EXTS = set(AUDIO_TYPES.values())
+STREAM_TYPES = ("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl",
+                "application/x-mpegurl", "audio/x-scpls")
+
+
+def sniff_audio(head):
+    """File extension for the audio format in the first bytes, 'html' for a web page, or None."""
+    if head.startswith(b"ID3"):
+        return ".mp3"
+    if len(head) > 1 and head[0] == 0xFF and head[1] & 0xF6 == 0xF0:
+        return ".aac"                                    # ADTS AAC (checked before MP3 frames)
+    if len(head) > 1 and head[0] == 0xFF and head[1] & 0xE0 == 0xE0:
+        return ".mp3"
+    if head.startswith(b"OggS"):
+        return ".ogg"
+    if head.startswith(b"RIFF") and head[8:12] == b"WAVE":
+        return ".wav"
+    if head.startswith(b"fLaC"):
+        return ".flac"
+    if head[4:8] == b"ftyp":
+        return ".m4a"
+    if head.startswith(b"\x1aE\xdf\xa3"):
+        return ".webm"
+    start = head.lstrip()[:15].lower()
+    if start.startswith((b"<!doctype", b"<html", b"<head", b"<?xml", b"<body", b"<")) or start.startswith(b"{"):
+        return "html"
+    return None
+
+
+def download_link(url):
+    """Download an audio link into AUDIO_DIR. Returns the saved file name, or None when the
+    link is a live stream (or too big) and should be streamed instead. Raises SpeechError."""
+    host = urlparse(url).hostname or url
+    started = time.monotonic()
+    try:
+        resp = requests.get(url, stream=True, timeout=LINK_TIMEOUT, allow_redirects=True,
+                            headers={"User-Agent": "appmsn/1.0", "Accept": "audio/*, */*;q=0.5"})
+    except requests.RequestException:
+        raise SpeechError(_("Could not download the link: the Pi cannot reach {host}.", host=host))
+    with resp:
+        if resp.status_code >= 400:
+            raise SpeechError(_("The link answered with error {code}.", code=resp.status_code))
+        ctype = resp.headers.get("Content-Type", "").split(";")[0].strip().lower()
+        if ctype in STREAM_TYPES or any(h.lower().startswith("icy-") for h in resp.headers):
+            return None                                   # internet radio / playlist: stream it
+        size = int(resp.headers.get("Content-Length") or 0)
+        if size > LINK_MAX_BYTES:
+            return None
+        chunks = resp.iter_content(64 * 1024)
+        head = b""
+        for chunk in chunks:
+            head += chunk
+            if len(head) >= 16:
+                break
+        kind = sniff_audio(head)
+        if kind == "html" or ctype in ("text/html", "application/xhtml+xml"):
+            if urlparse(resp.url).path != urlparse(url).path and "login" in resp.url.lower():
+                raise SpeechError(_("The link asks for a login, so the Pi cannot download it. Use a public download link."))
+            raise SpeechError(_("The link opened a web page, not an audio file. Use a direct link to the file."))
+        ext = kind or AUDIO_TYPES.get(ctype)
+        if ext is None:
+            raise SpeechError(_("The link is not an audio file (MP3, M4A, OGG, WAV or FLAC)."))
+        filename = f"{uuid.uuid4().hex}{ext}"
+        path = os.path.join(AUDIO_DIR, filename)
+        total = len(head)
+        try:
+            with open(path + ".part", "wb") as f:
+                f.write(head)
+                for chunk in chunks:
+                    total += len(chunk)
+                    if total > LINK_MAX_BYTES or time.monotonic() - started > LINK_TOTAL_SECONDS:
+                        raise OverflowError
+                    f.write(chunk)
+            os.replace(path + ".part", path)
+        except OverflowError:
+            os.remove(path + ".part")
+            return None                                   # endless stream or huge file: stream it
+        except (OSError, requests.RequestException):
+            if os.path.exists(path + ".part"):
+                os.remove(path + ".part")
+            raise SpeechError(_("Could not download the link: the Pi cannot reach {host}.", host=host))
+    return filename
+
+
+def is_local(row):
+    """True when the message has its own file in AUDIO_DIR (spoken text or a downloaded link)."""
+    return not row["filename"].startswith("link-")
 
 
 def create_link(url, kind=None, title=None, source="mqtt", repeat=1):
-    """Store an audio/video link in history and queue it on the server player.
+    """Store an audio/video link in history and queue it on the server player. Audio links are
+    downloaded first (checked, kept for replay); live streams and videos are played from the link.
     Returns (row, queued): queued is False when the server speaker is off or in quiet hours."""
     url = (url or "").strip()
     if not url:
@@ -869,15 +967,17 @@ def create_link(url, kind=None, title=None, source="mqtt", repeat=1):
     kind = kind or guess_kind(url)
     if kind not in ("audio", "video"):
         raise SpeechError(_("Link type must be audio or video."))
+    filename = download_link(url) if kind == "audio" else None
     title = (title or "").strip()[:MAX_TEXT_LEN] or url
     db = get_db()
     cur = db.execute(
         "INSERT INTO speeches (text, lang, slow, filename, created_at, source, kind, url) "
         "VALUES (?, '', 0, ?, ?, ?, ?, ?)",
-        (title, f"link-{uuid.uuid4().hex}", now_iso(), source, kind, url),
+        (title, filename or f"link-{uuid.uuid4().hex}", now_iso(), source, kind, url),
     )
     db.commit()
-    queued = play_on_server(url, kind=kind, repeat=repeat)
+    target = os.path.join(AUDIO_DIR, filename) if filename else url
+    queued = play_on_server(target, kind=kind, repeat=repeat)
     return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone(), queued
 
 
@@ -916,12 +1016,12 @@ def kind_label(row):
 
 
 def media_url(row, download=False):
-    if row["kind"] != "tts":
+    if not is_local(row):
         return row["url"]
     return url_for("audio", filename=row["filename"], download=1 if download else None)
 
 
-app.jinja_env.globals.update(kind_label=kind_label, media_url=media_url)
+app.jinja_env.globals.update(kind_label=kind_label, media_url=media_url, is_local=is_local)
 
 
 def to_dict(row):
@@ -940,6 +1040,7 @@ def to_dict(row):
         "download_url": media_url(row, download=True),
         "delete_url": url_for("delete", speech_id=row["id"]),
         "replay_url": url_for("replay", speech_id=row["id"]),
+        "local": is_local(row),
     }
 
 
@@ -1378,7 +1479,7 @@ def cleanup_old(db, days):
     rows = db.execute("SELECT id, filename, kind FROM speeches WHERE created_at < ?",
                       (cutoff,)).fetchall()
     for r in rows:
-        if r["kind"] == "tts":
+        if is_local(r):
             try:
                 os.remove(os.path.join(AUDIO_DIR, r["filename"]))
             except OSError:
@@ -1428,8 +1529,8 @@ def replay(speech_id):
     row = get_db().execute("SELECT * FROM speeches WHERE id = ?", (speech_id,)).fetchone()
     if row is None:
         return jsonify(error=_("Message not found.")), 404
-    target = row["url"] if row["kind"] != "tts" else os.path.join(AUDIO_DIR, row["filename"])
-    if row["kind"] == "tts" and not os.path.exists(target):
+    target = os.path.join(AUDIO_DIR, row["filename"]) if is_local(row) else row["url"]
+    if is_local(row) and not os.path.exists(target):
         return jsonify(error=_("The audio file is gone.")), 410
     if not play_on_server(target, kind=row["kind"], force=True):
         return jsonify(error=_("ffplay is not installed on the server.")), 500
@@ -1557,7 +1658,8 @@ def api_speeches():
 @app.get("/audio/<path:filename>")
 def audio(filename):
     download = request.args.get("download") == "1"
-    return send_from_directory(AUDIO_DIR, filename, mimetype="audio/mpeg",
+    mime = "audio/mpeg" if filename.endswith(".mp3") else mimetypes.guess_type(filename)[0]
+    return send_from_directory(AUDIO_DIR, filename, mimetype=mime or "application/octet-stream",
                                as_attachment=download)
 
 
@@ -1568,7 +1670,7 @@ def delete(speech_id):
     if row is None:
         abort(404)
     path = os.path.join(AUDIO_DIR, row["filename"])
-    if row["kind"] == "tts" and os.path.exists(path):
+    if is_local(row) and os.path.exists(path):
         os.remove(path)
     db.execute("DELETE FROM speeches WHERE id = ?", (speech_id,))
     db.commit()

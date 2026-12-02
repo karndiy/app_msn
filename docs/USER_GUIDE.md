@@ -51,7 +51,7 @@ interface language; use the **English / ไทย** switch at the top right to r
 | Part | What it does |
 |---|---|
 | **New message** | Type text, choose language, voice (default / woman / man), how many times to play (1–5×) and **Slow**, then **Speak** (or Ctrl + Enter). |
-| **Play from link** | Paste a link to an MP3 (e.g. `https://example.com/song.mp3`), add a name if you like, choose 1–5×, then **Play**. The Pi plays it; MP4 and other video links play full screen on the Pi. |
+| **Play from link** | Paste a link to an MP3 (e.g. `https://example.com/song.mp3`), add a name if you like, choose 1–5×, then **Play**. The Pi downloads the file, checks it is audio (MP3, M4A, OGG, WAV, FLAC) and plays it; download links without `.mp3` in the name work too, and the Pi keeps a copy for **play again**. Internet radio streams play directly. MP4 and other video links play full screen on the Pi. |
 | **Quick phrases** | Your saved phrases as buttons. One click speaks it. |
 | **Live feed** | The latest messages. ▶ plays in the browser, ↻ plays again on the Pi speaker, ⬇ downloads the MP3, 🗑 deletes. |
 | **Last 7 days** | Messages per day. |
@@ -128,7 +128,7 @@ Turn on **Settings → MQTT subscriber** and enter the broker, port, login and t
 |---|---|
 | No sound from the Pi | Settings → Server speaker is on? Volume > 0? Not in quiet hours? Try **Play test**. |
 | No sound in the browser | Click **Auto-play** once (browsers block sound until you click). |
-| A link doesn't play | The link must start with `http://` or `https://` and point straight to the file (try opening it in a browser). The Pi must be able to reach that address. |
+| A link doesn't play | The app shows why. **"asks for a login"**: the file is behind a login page (for example on another web app), so the Pi can't download it; use a public download link. **"opened a web page"**: the link is a page, not the file; copy the direct file link. **"cannot reach"**: the Pi can't reach that address (check the name/IP and network). |
 | "Could not generate speech" | The Pi needs internet (Google / Microsoft voices are online). |
 | Microsoft voice sounds like Google | Microsoft was unreachable, so Google was used instead. Check the internet. |
 | Announcement didn't play | Is it switched on? Is the Pi's clock right? Was the app running at that time? Quiet hours? |

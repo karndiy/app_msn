@@ -43,7 +43,7 @@
   </div>
   <div class="row-actions">
     <button class="btn ghost icon sm" type="button" data-replay="{{ url_for('replay', speech_id=s.id) }}" title="{{ _('Play again on the server speaker') }}">{{ icon('replay') }}</button>
-    <a class="btn ghost icon sm" href="{{ media_url(s, download=True) }}" title="{{ _('Download MP3') if s.kind == 'tts' else _('Open link') }}"{% if s.kind != 'tts' %} target="_blank" rel="noopener"{% endif %}>{{ icon('download') }}</a>
+    <a class="btn ghost icon sm" href="{{ media_url(s, download=True) }}" title="{{ _('Download MP3') if is_local(s) else _('Open link') }}"{% if not is_local(s) %} target="_blank" rel="noopener"{% endif %}>{{ icon('download') }}</a>
     {% if is_admin %}
     <form method="post" action="{{ url_for('delete', speech_id=s.id) }}" data-confirm="{{ _('Delete this message?') }}">
       <input type="hidden" name="next" value="{{ next_url }}">

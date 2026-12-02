@@ -473,6 +473,15 @@ TH = {
     "Playing on the server: {title}": "กำลังเล่นที่เครื่องแม่ข่าย: {title}",
     "Saved, but not played on the server speaker (it is off or in quiet hours).":
         "บันทึกแล้ว แต่ไม่ได้เล่นที่ลำโพงเครื่องแม่ข่าย (ปิดอยู่หรืออยู่ในช่วงเวลางดเสียง)",
+
+    # ---- downloading links ----
+    "Could not download the link: the Pi cannot reach {host}.": "ดาวน์โหลดลิงก์ไม่สำเร็จ: Pi เชื่อมต่อ {host} ไม่ได้",
+    "The link answered with error {code}.": "ลิงก์ตอบกลับด้วยข้อผิดพลาด {code}",
+    "The link asks for a login, so the Pi cannot download it. Use a public download link.":
+        "ลิงก์นี้ต้องเข้าสู่ระบบก่อน Pi จึงดาวน์โหลดไม่ได้ กรุณาใช้ลิงก์ดาวน์โหลดแบบสาธารณะ",
+    "The link opened a web page, not an audio file. Use a direct link to the file.":
+        "ลิงก์นี้เปิดเป็นหน้าเว็บ ไม่ใช่ไฟล์เสียง กรุณาใช้ลิงก์ที่ชี้ไปที่ไฟล์โดยตรง",
+    "The link is not an audio file (MP3, M4A, OGG, WAV or FLAC).": "ลิงก์นี้ไม่ใช่ไฟล์เสียง (MP3, M4A, OGG, WAV หรือ FLAC)",
 }
 
 # Strings the browser script needs (static/app.js and page scripts use t()).

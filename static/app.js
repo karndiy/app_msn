@@ -124,7 +124,7 @@ const Speak = (() => {
     li.dataset.audio = s.audio_url;
     li.dataset.kind = s.kind || 'tts';
     const SRC = { api: 'API', mqtt: 'MQTT', schedule: 'Schedule', phrase: 'Phrase' };
-    const link = s.kind && s.kind !== 'tts';
+    const link = s.local === false;   // played from a web link, no copy on the Pi
     li.innerHTML = `
       <button class="play" type="button" title="${esc(t('Play'))}" aria-label="${esc(t('Play'))}">${ICONS.play}</button>
       <div class="row-body">

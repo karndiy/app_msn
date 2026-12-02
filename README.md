@@ -57,6 +57,9 @@ curl -X POST http://appmsn.local/api/speak -H 'X-API-Key: <your-key>' \
 Play an MP3 (or video) link on the Pi instead: send `{"url": "https://host/song.mp3", "title": "Song",
 "repeat": 1}` (optional `"type": "audio" | "video"`; otherwise guessed from the extension). Logged-in
 users can do the same from **Play from link** on the Dashboard (`POST /play-link`).
+Audio links are downloaded first (max 50 MB / 60 s), checked by content (MP3, AAC/M4A, OGG, WAV, FLAC;
+a login or web page is rejected with a clear error) and kept in `audio/` for replay and cleanup.
+Internet radio (icy / playlist), files that are too big, and video links are played from the link.
 
 ## API keys
 Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
