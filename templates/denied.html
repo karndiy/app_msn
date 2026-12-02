@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Admins only') }}{% endblock %}
+{% block heading %}{{ _('Admins only') }}{% endblock %}
+{% block content %}
+<div class="panel empty">
+  <p>{{ _('This page is for admins. Ask an admin if you need a change here.') }}</p>
+  <p><a class="btn" href="{{ url_for('index') }}">{{ _('Back to Dashboard') }}</a></p>
+</div>
+{% endblock %}

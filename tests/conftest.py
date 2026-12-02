@@ -27,16 +27,44 @@ def app(monkeypatch):
     monkeypatch.setattr(appmod._play_queue, "put", lambda item: played.append(item))
     monkeypatch.setattr(appmod, "_player_started", True)
     with appmod.sqlite3.connect(appmod.DB_PATH) as db:
-        for t in ("speeches", "phrases", "schedules", "settings", "api_keys"):
+        for t in ("speeches", "phrases", "schedules", "settings", "api_keys", "users"):
             db.execute(f"DELETE FROM {t}")
+        for name, role in (("admin", "admin"), ("user", "user")):
+            db.execute("INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, 'now')",
+                       (name, appmod.generate_password_hash(PASSWORD, method="pbkdf2:sha256:1000"), role))
+    appmod._login_failures.clear()
     appmod.app.config["TESTING"] = True
     appmod.app.played = played
     yield appmod.app
 
 
+PASSWORD = "secret123"
+
+
+def login(c, username, password=PASSWORD):
+    return c.post("/login", data={"username": username, "password": password})
+
+
+@pytest.fixture()
+def anon(app):
+    """A browser that is not logged in."""
+    return app.test_client()
+
+
 @pytest.fixture()
 def client(app):
-    return app.test_client()
+    """Logged in as an admin (can do everything)."""
+    c = app.test_client()
+    assert login(c, "admin").status_code == 302
+    return c
+
+
+@pytest.fixture()
+def user_client(app):
+    """Logged in with the normal 'user' role."""
+    c = app.test_client()
+    assert login(c, "user").status_code == 302
+    return c
 
 
 @pytest.fixture()

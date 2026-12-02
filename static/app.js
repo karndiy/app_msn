@@ -14,6 +14,8 @@ const Speak = (() => {
     replay: '<svg class="i" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="m10 9 5 3-5 3z"/></svg>',
     trash: '<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/></svg>',
   };
+  // Interface text: window.I18N (from the server) maps English -> current language; {name} placeholders.
+  const t = (text, vars = {}) => (window.I18N?.[text] ?? text).replace(/\{(\w+)\}/g, (m, k) => (k in vars ? vars[k] : m));
   const esc = (s) => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
 
   // ---------- Sidebar ----------
@@ -56,12 +58,12 @@ const Speak = (() => {
     autoBtn.classList.toggle('on', auto);
     $('.ic-on', autoBtn).hidden = !auto;
     $('.ic-off', autoBtn).hidden = auto;
-    autoBtn.title = auto ? 'Auto-play is on in this browser' : 'Auto-play is off in this browser';
+    autoBtn.title = auto ? t('Auto-play is on in this browser') : t('Auto-play is off in this browser');
   }
   autoBtn.addEventListener('click', () => {
     auto = !auto;
     store.set('autoplay', auto ? '1' : '0');
-    if (auto) { player.play().catch(() => {}); toast('Auto-play on: new messages will play here.', 'success'); }
+    if (auto) { player.play().catch(() => {}); toast(t('Auto-play on: new messages will play here.'), 'success'); }
     else { queue.length = 0; }
     renderAuto();
   });
@@ -76,7 +78,7 @@ const Speak = (() => {
     if (!row) return;
     row.classList.toggle('playing', playing);
     const btn = $('.play', row);
-    if (btn) { btn.innerHTML = playing ? ICONS.pause : ICONS.play; btn.title = playing ? 'Pause' : 'Play'; }
+    if (btn) { btn.innerHTML = playing ? ICONS.pause : ICONS.play; btn.title = playing ? t('Pause') : t('Play'); }
     if (!playing) { const bar = $('.progress i', row); if (bar) bar.style.width = '0'; }
   }
   function stop() { player.pause(); setRowState(current, false); current = null; }
@@ -86,7 +88,7 @@ const Speak = (() => {
     player.src = row.dataset.audio;
     setRowState(row, true);
     player.play().catch(() => {
-      toast('The browser blocked sound. Click Auto-play in the toolbar once to allow it.', 'error', 6000);
+      toast(t('The browser blocked sound. Click Auto-play in the toolbar once to allow it.'), 'error', 6000);
       stop();
       queue.length = 0;
     });
@@ -124,23 +126,23 @@ const Speak = (() => {
     const SRC = { api: 'API', mqtt: 'MQTT', schedule: 'Schedule', phrase: 'Phrase' };
     const link = s.kind && s.kind !== 'tts';
     li.innerHTML = `
-      <button class="play" type="button" title="Play" aria-label="Play">${ICONS.play}</button>
+      <button class="play" type="button" title="${esc(t('Play'))}" aria-label="${esc(t('Play'))}">${ICONS.play}</button>
       <div class="row-body">
         <p class="row-text">${esc(s.text)}</p>
         <div class="row-meta">
-          <span class="tag ${SRC[s.source] ? s.source : 'web'}">${SRC[s.source] || 'Web'}</span>
-          <span>${esc(s.lang_name)}${s.slow ? ' · slow' : ''}</span>
+          <span class="tag ${SRC[s.source] ? s.source : 'web'}">${esc(t(SRC[s.source] || 'Web'))}</span>
+          <span>${esc(s.lang_name)}${s.slow ? ` · ${esc(t('slow'))}` : ''}</span>
           <span>${esc(s.created_at.replace('T', ' '))}</span>
         </div>
         <div class="progress"><i></i></div>
       </div>
       <div class="row-actions">
-        <button class="btn ghost icon sm" type="button" data-replay="${esc(s.replay_url)}" title="Play again on the server speaker">${ICONS.replay}</button>
-        <a class="btn ghost icon sm" href="${esc(s.download_url)}" title="${link ? 'Open link' : 'Download MP3'}"${link ? ' target="_blank" rel="noopener"' : ''}>${ICONS.download}</a>
-        <form method="post" action="${s.delete_url}" data-confirm="Delete this message?">
+        <button class="btn ghost icon sm" type="button" data-replay="${esc(s.replay_url)}" title="${esc(t('Play again on the server speaker'))}">${ICONS.replay}</button>
+        <a class="btn ghost icon sm" href="${esc(s.download_url)}" title="${esc(link ? t('Open link') : t('Download MP3'))}"${link ? ' target="_blank" rel="noopener"' : ''}>${ICONS.download}</a>
+        ${app.dataset.admin === '1' ? `<form method="post" action="${s.delete_url}" data-confirm="${esc(t('Delete this message?'))}">
           <input type="hidden" name="next" value="${esc(location.pathname + location.search)}">
-          <button class="btn ghost icon sm danger" type="submit" title="Delete">${ICONS.trash}</button>
-        </form>
+          <button class="btn ghost icon sm danger" type="submit" title="${esc(t('Delete'))}">${ICONS.trash}</button>
+        </form>` : ''}
       </div>`;
     return li;
   }
@@ -163,7 +165,7 @@ const Speak = (() => {
         while (limit && feed.children.length > limit) feed.lastElementChild.remove();
         const empty = $('#empty'); if (empty) empty.hidden = true;
       } else if (!fromSelf) {
-        toast(`New message: ${s.text.slice(0, 80)}`, 'info');
+        toast(t('New message: {text}', { text: s.text.slice(0, 80) }), 'info');
       }
       if (auto && !isVideo) {  // videos play on the server screen; click the row to watch here
         if (!row) { row = document.createElement('li'); row.dataset.audio = s.audio_url; }
@@ -178,6 +180,7 @@ const Speak = (() => {
     polling = true;
     try {
       const r = await fetch(`${app.dataset.speechesUrl}?after_id=${lastId}`);
+      if (r.status === 401) { location.reload(); return; }   // logged out: go to the login page
       if (r.ok) addSpeeches(await r.json());
     } catch { /* server briefly unavailable; retry next tick */ }
     finally { polling = false; }
@@ -194,7 +197,7 @@ const Speak = (() => {
       e.preventDefault();
       const btn = $('button[type=submit]', form);
       const label = btn.innerHTML;
-      btn.disabled = true; btn.textContent = 'Generating…';
+      btn.disabled = true; btn.textContent = t('Generating…');
       try {
         const r = await fetch(form.action, {
           method: 'POST',
@@ -203,11 +206,11 @@ const Speak = (() => {
                                  voice: $('#voice').value, repeat: $('#repeat').value }),
         });
         const data = await r.json();
-        if (!r.ok) { toast(data.error || 'Failed', 'error'); return; }
+        if (!r.ok) { toast(data.error || t('Failed'), 'error'); return; }
         text.value = ''; count.textContent = '0';
         addSpeeches([data], { fromSelf: true });
       } catch {
-        toast('Could not reach the server.', 'error');
+        toast(t('Could not reach the server.'), 'error');
       } finally {
         btn.disabled = false; btn.innerHTML = label;
       }
@@ -228,16 +231,16 @@ const Speak = (() => {
     try {
       if (btn.dataset.phrase) {
         const { ok, data } = await post(btn.dataset.phrase);
-        if (!ok) { toast(data.error || 'Failed', 'error'); return; }
+        if (!ok) { toast(data.error || t('Failed'), 'error'); return; }
         addSpeeches([data], { fromSelf: true });
-        toast(`Speaking: ${data.text.slice(0, 60)}`, 'success');
+        toast(t('Speaking: {text}', { text: data.text.slice(0, 60) }), 'success');
       } else {
         const { ok, data } = await post(btn.dataset.replay || btn.dataset.url);
-        toast(data.message || data.error || (ok ? 'Done' : 'Failed'), ok ? 'success' : 'error');
+        toast(data.message || data.error || (ok ? t('Done') : t('Failed')), ok ? 'success' : 'error');
         if (!btn.dataset.replay) { queue.length = 0; stop(); }
       }
     } catch {
-      toast('Could not reach the server.', 'error');
+      toast(t('Could not reach the server.'), 'error');
     } finally {
       btn.disabled = false;
       refreshPlayer();
@@ -250,11 +253,11 @@ const Speak = (() => {
     if (!playerState) return;
     try {
       const p = await (await fetch(playerState.dataset.url)).json();
-      playerState.textContent = p.playing ? `· playing${p.queued ? ` (+${p.queued})` : ''}` : '';
+      playerState.textContent = p.playing ? `· ${t('playing')}${p.queued ? ` (+${p.queued})` : ''}` : '';
     } catch {}
   }
   refreshPlayer();
   setInterval(refreshPlayer, Math.max(POLL_MS, 3000));
 
-  return { toast, isAuto: () => auto };
+  return { toast, t, isAuto: () => auto };
 })();

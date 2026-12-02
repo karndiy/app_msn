@@ -82,11 +82,20 @@
 }
 :root[data-theme="warm"] .brand .logo { background: linear-gradient(180deg, #e08a4f, #c2622d); }
 
+/* Thai font bundled with the app (works offline). Only used for Thai characters. */
+@font-face {
+  font-family: "Noto Sans Thai App";
+  src: url("fonts/NotoSansThai.ttf") format("truetype");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+0E00-0E7F, U+200C-200D, U+25CC;
+}
+
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
 body {
   font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue",
-        "Noto Sans Thai", "Segoe UI", Roboto, sans-serif;
+        "Noto Sans Thai App", "Noto Sans Thai", "Leelawadee UI", "Segoe UI", Roboto, sans-serif;
   -webkit-font-smoothing: antialiased;
   background: var(--bg);
   color: var(--text);
@@ -126,7 +135,11 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .nav a:hover { background: var(--fill-2); }
 .nav a.active { background: var(--fill); font-weight: 500; }
 .nav a .badge { margin-left: auto; font-size: 11px; color: var(--text-2); }
-.sidebar-foot { margin-top: auto; padding: 10px; font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
+.lang-switch { display: flex; margin: auto 10px 0; background: var(--fill-2); border-radius: 8px; padding: 2px; }
+.lang-switch a { flex: 1; text-align: center; padding: 3px 0; border-radius: 6px; color: var(--text-2); font-size: 12px; text-decoration: none; }
+.lang-switch a.active { background: var(--panel); color: var(--text); font-weight: 500; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+:lang(th) body, html:lang(th) { line-height: 1.6; }
+.sidebar-foot { margin-top: 6px; padding: 10px; font-size: 11px; color: var(--text-3); display: flex; align-items: center; gap: 6px; }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); display: inline-block; }
 .dot.off { background: var(--text-3); }
 
@@ -167,7 +180,7 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .btn.sm { height: 24px; padding: 0 9px; font-size: 12px; }
 .btn.on { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 
-input[type=text], input[type=search], input[type=number], input[type=time], input[type=date], select, textarea {
+input[type=text], input[type=password], input[type=search], input[type=number], input[type=time], input[type=date], select, textarea {
   font: inherit; color: var(--text); background: var(--panel);
   border: 1px solid var(--sep); border-radius: 7px; padding: 5px 9px; height: 28px;
   outline: none; transition: box-shadow .15s, border-color .15s;
@@ -194,6 +207,8 @@ select { padding-right: 24px; }
 /* ---------- Panels ---------- */
 .panel { background: var(--panel); border-radius: var(--radius); box-shadow: var(--shadow); border: 1px solid var(--sep); }
 .panel + .panel, .section + .section { margin-top: 20px; }
+.grid > .panel + .panel { margin-top: 0; }   /* grid gap already spaces the stat cards */
+[hidden] { display: none !important; }
 .panel-pad { padding: 16px; }
 .section-title { font-size: 13px; font-weight: 600; margin: 0 0 8px 4px; color: var(--text); display: flex; align-items: center; gap: 8px; }
 .section-title .more { margin-left: auto; font-weight: 400; font-size: 12px; }
@@ -335,10 +350,59 @@ code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; background: var(--f
 .toast.hide { opacity: 0; transform: translateY(-6px); transition: all .25s; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 
+/* help / user manual */
+.help { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
+.help .panel + .panel { margin-top: 0; }
+.help-toc { position: sticky; top: 16px; padding: 14px 8px 10px; }
+.help-toc-title { font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; padding: 0 10px 6px; }
+.help-toc ol { list-style: none; margin: 0; padding: 0; }
+.help-toc a { display: block; padding: 5px 10px; border-radius: 6px; color: var(--text); font-size: 13px; text-decoration: none; }
+.help-toc a:hover { background: var(--fill-2); }
+.prose { padding: 8px 28px 20px; font-size: 14px; line-height: 1.65; max-width: 860px; }
+.prose h1 { font-size: 22px; margin: 18px 0 8px; }
+.prose h2 { font-size: 17px; margin: 28px 0 8px; padding-top: 16px; border-top: 1px solid var(--sep); scroll-margin-top: 16px; }
+.prose h3 { font-size: 15px; margin: 20px 0 6px; scroll-margin-top: 16px; }
+.prose p, .prose ul, .prose ol { margin: 8px 0; }
+.prose ul, .prose ol { padding-left: 22px; }
+.prose li + li { margin-top: 4px; }
+.prose a { color: var(--accent); }
+.prose .table-wrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--sep); border-radius: 8px; }
+.prose table { font-size: 13px; }
+.prose th, .prose td { padding: 8px 12px; vertical-align: top; }
+.prose pre.code { margin: 10px 0; }
+.prose blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; }
+.prose blockquote p { margin: 0; }
+.help-top { margin-top: 24px; font-size: 12px; }
+
+/* login / accounts */
+.auth-page { min-height: 100vh; display: grid; place-items: center; padding: 16px; background: var(--bg); }
+.auth-card { width: 100%; max-width: 360px; padding: 24px 24px 16px; }
+.auth-card .brand { padding: 0 0 12px; }
+.auth-card h1 { font-size: 20px; margin: 4px 0 6px; }
+.auth-card p { margin: 0 0 12px; font-size: 13px; }
+.auth-form { display: grid; gap: 12px; margin: 12px 0 16px; }
+.auth-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.auth-form input { width: 100%; height: 34px; font-size: 14px; }
+.auth-form .btn { justify-content: center; height: 34px; }
+.auth-card .lang-switch { margin: 0; }
+.auth-msg { padding: 8px 12px; border-radius: 8px; font-size: 13px; margin: 8px 0; background: var(--fill-2); }
+.auth-msg.error { background: rgba(255,59,48,.12); color: var(--red); }
+.auth-msg.success { background: rgba(52,199,89,.14); color: var(--green); }
+.user-box { margin: 8px 10px 0; padding: 8px 10px; border-radius: 8px; background: var(--fill-2); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.user-box .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); text-decoration: none; }
+.user-box form { margin-left: auto; }
+.tag.role-admin { background: rgba(255,149,0,.15); color: var(--orange); }
+.tag.role-user { background: var(--accent-soft); color: var(--accent); }
+.inline-form { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
+.sm-input { width: 130px; }
+.hint { font-size: 12px; margin: 8px 2px 0; }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
   .two-col { grid-template-columns: 1fr; }
+  .help { grid-template-columns: 1fr; }
+  .help-toc { position: static; }
 }
 @media (max-width: 760px) {
   .sidebar { transform: translateX(-100%); box-shadow: 0 0 40px rgba(0,0,0,.2); }
@@ -349,4 +413,5 @@ code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; background: var(--f
   .toolbar { padding: 0 12px; }
   .hide-sm { display: none; }
   .form-row { flex-wrap: wrap; }
+  .prose { padding: 4px 16px 16px; }
 }

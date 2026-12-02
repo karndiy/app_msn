@@ -1,0 +1,49 @@
+{% from "_macros.html" import icon %}
+<!doctype html>
+<html lang="{{ ui_lang }}" data-theme="{{ settings.theme if settings.theme in themes else 'system' }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{ _('Create admin account') if mode == 'setup' else _('Log in') }} · Speak</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body class="auth-page">
+<main class="auth-card panel">
+  <div class="brand"><span class="logo">{{ icon('wave') }}</span> Speak</div>
+  {% if mode == 'setup' %}
+    <h1>{{ _('Create admin account') }}</h1>
+    <p class="muted">{{ _('First start: create the administrator account. The admin can add more users later.') }}</p>
+  {% else %}
+    <h1>{{ _('Log in') }}</h1>
+  {% endif %}
+
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% for cat, msg in messages %}<div class="auth-msg {{ cat }}">{{ msg }}</div>{% endfor %}
+  {% endwith %}
+  {% if error %}<div class="auth-msg error" role="alert">{{ error }}</div>{% endif %}
+
+  <form method="post" class="auth-form">
+    <input type="hidden" name="next" value="{{ next }}">
+    <label>{{ _('Username') }}
+      <input type="text" name="username" value="{{ username }}" autocomplete="username" autocapitalize="none" required autofocus>
+    </label>
+    <label>{{ _('Password') }}
+      <input type="password" name="password" autocomplete="{{ 'new-password' if mode == 'setup' else 'current-password' }}" required>
+    </label>
+    {% if mode == 'setup' %}
+    <label>{{ _('Repeat password') }}
+      <input type="password" name="password2" autocomplete="new-password" required>
+    </label>
+    {% endif %}
+    <button class="btn primary" type="submit">{{ _('Create admin account') if mode == 'setup' else _('Log in') }}</button>
+  </form>
+
+  <div class="lang-switch" role="group" aria-label="Language · ภาษา">
+    {% for code, label in ui_langs.items() %}
+    <a href="{{ url_for('set_lang', code=code, next=request.full_path) }}" class="{{ 'active' if code == ui_lang }}" lang="{{ code }}">{{ label }}</a>
+    {% endfor %}
+  </div>
+</main>
+</body>
+</html>

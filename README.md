@@ -1,5 +1,7 @@
 # Text to Speech (MVP)
 
+**User guide:** [English](docs/USER_GUIDE.md) · [ภาษาไทย](docs/USER_GUIDE.th.md)
+
 Flask + SQLite + gTTS. Type text, pick a language, get an MP3. History is stored in SQLite (`tts.db`), audio files in `audio/`.
 
 ## Run
@@ -10,6 +12,20 @@ python3 -m venv .venv
 ```
 Run as a boot service + Pi tuning: `sudo bash optimize_pi.sh` (add `--headless` to drop the desktop).
 Note: gTTS calls Google's TTS service, so internet access is required.
+
+## Login and roles
+- First start: the app asks for the **admin account** (`/setup`). Create it right away.
+- **admin** can do everything (Users, API Keys, Settings, phrases, schedules, delete messages).
+  **user** can speak, stop, replay, play quick phrases and view History / Schedule / Help.
+- Admins manage accounts on the **Users** page; everyone changes their own password under **My account**.
+- Passwords are hashed (werkzeug scrypt); sessions last 30 days and end when the password changes.
+  10 wrong passwords from one address in 5 minutes blocks login for a while.
+- `/api/speak` (API key), `/api/health` and MQTT need no login. `GET /api/speeches` needs a logged-in browser.
+```bash
+.venv/bin/flask --app app create-user <name> --role admin   # or --role user (default)
+.venv/bin/flask --app app set-password <name>               # forgotten password
+.venv/bin/flask --app app list-users
+```
 
 ## Voices (Thai / English, men & women)
 Choose them in **Settings → Voice**, with a **Preview** button for each:
@@ -47,7 +63,7 @@ Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
 ```
 `GET /api/speeches?after_id=N` returns messages newer than id N.
 
-## Announcements (no login needed)
+## Announcements
 - **Quick phrases** – save messages you use often (button name, text, language, man/woman voice,
   repeat 1–5×). They show as one-click buttons on the Dashboard.
 - **Schedule** – speak a message at a set time: on chosen weekdays (Every day, Mon–Fri, …) or once on
@@ -72,6 +88,15 @@ Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
 ```
 The Flask session secret is read from `SECRET_KEY`, else generated once into `.secret_key`.
 `APPMSN_DB` / `APPMSN_AUDIO` override the database and audio paths.
+
+## Thai interface · ภาษาไทย
+The whole interface is in English and Thai. Switch with **English / ไทย** at the bottom of the
+sidebar (or Settings → Appearance); each browser remembers its choice in a cookie, and a first
+visit follows the browser's language. Error messages from the web pages are translated too
+(API clients get English unless they send `Accept-Language: th`).
+Translations live in `i18n.py` (English text → Thai); `tests/test_i18n.py` fails if a string has
+no Thai entry. Thai text uses the bundled Noto Sans Thai font (`static/fonts`, SIL OFL), so it
+looks the same on every device, even offline.
 
 ## Dashboard
 macOS-style UI with a collapsible left sidebar:

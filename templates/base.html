@@ -1,6 +1,6 @@
 {% from "_macros.html" import icon %}
 <!doctype html>
-<html lang="en" data-theme="{{ settings.theme if settings.theme in themes else 'system' }}">
+<html lang="{{ ui_lang }}" data-theme="{{ settings.theme if settings.theme in themes else 'system' }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -14,26 +14,48 @@
      data-last-id="{{ last_id }}"
      data-server-play="{{ 1 if settings.play_on_server else 0 }}"
      data-audio-url="{{ url_for('audio', filename='') }}"
-     data-speeches-url="{{ url_for('api_speeches') }}">
+     data-speeches-url="{{ url_for('api_speeches') }}"
+     data-admin="{{ 1 if is_admin else 0 }}">
   <aside class="sidebar" id="sidebar">
     <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
     <div class="brand"><span class="logo">{{ icon('wave') }}</span> Speak</div>
 
     <nav class="nav">
-      <div class="nav-label">Overview</div>
-      <a href="{{ url_for('index') }}" class="{{ 'active' if page == 'dashboard' }}">{{ icon('dashboard') }} Dashboard</a>
-      <a href="{{ url_for('history') }}" class="{{ 'active' if page == 'history' }}">{{ icon('history') }} History</a>
-      <div class="nav-label">Announce</div>
-      <a href="{{ url_for('phrases') }}" class="{{ 'active' if page == 'phrases' }}">{{ icon('bolt') }} Quick phrases</a>
-      <a href="{{ url_for('schedule') }}" class="{{ 'active' if page == 'schedule' }}">{{ icon('clock') }} Schedule</a>
-      <div class="nav-label">Configure</div>
-      <a href="{{ url_for('keys') }}" class="{{ 'active' if page == 'keys' }}">{{ icon('key') }} API Keys</a>
-      <a href="{{ url_for('settings_page') }}" class="{{ 'active' if page == 'settings' }}">{{ icon('settings') }} Settings</a>
+      <div class="nav-label">{{ _('Overview') }}</div>
+      <a href="{{ url_for('index') }}" class="{{ 'active' if page == 'dashboard' }}">{{ icon('dashboard') }} {{ _('Dashboard') }}</a>
+      <a href="{{ url_for('history') }}" class="{{ 'active' if page == 'history' }}">{{ icon('history') }} {{ _('History') }}</a>
+      <div class="nav-label">{{ _('Announce') }}</div>
+      <a href="{{ url_for('phrases') }}" class="{{ 'active' if page == 'phrases' }}">{{ icon('bolt') }} {{ _('Quick phrases') }}</a>
+      <a href="{{ url_for('schedule') }}" class="{{ 'active' if page == 'schedule' }}">{{ icon('clock') }} {{ _('Schedule') }}</a>
+      {% if is_admin %}
+      <div class="nav-label">{{ _('Configure') }}</div>
+      <a href="{{ url_for('users') }}" class="{{ 'active' if page == 'users' }}">{{ icon('users') }} {{ _('Users') }}</a>
+      <a href="{{ url_for('keys') }}" class="{{ 'active' if page == 'keys' }}">{{ icon('key') }} {{ _('API Keys') }}</a>
+      <a href="{{ url_for('settings_page') }}" class="{{ 'active' if page == 'settings' }}">{{ icon('settings') }} {{ _('Settings') }}</a>
+      {% endif %}
+      <div class="nav-label">{{ _('Support') }}</div>
+      <a href="{{ url_for('help_page') }}" class="{{ 'active' if page == 'help' }}">{{ icon('help') }} {{ _('Help') }}</a>
     </nav>
+
+    <div class="lang-switch" role="group" aria-label="Language · ภาษา">
+      {% for code, label in ui_langs.items() %}
+      <a href="{{ url_for('set_lang', code=code, next=request.full_path) }}" class="{{ 'active' if code == ui_lang }}" lang="{{ code }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+
+    {% if current_user %}
+    <div class="user-box">
+      <a class="name" href="{{ url_for('account') }}" title="{{ _('My account') }}">{{ current_user.username }}</a>
+      <span class="tag role-{{ current_user.role }}">{{ _(roles[current_user.role]) }}</span>
+      <form method="post" action="{{ url_for('logout') }}">
+        <button class="btn ghost icon sm" type="submit" title="{{ _('Log out') }}" aria-label="{{ _('Log out') }}">{{ icon('logout') }}</button>
+      </form>
+    </div>
+    {% endif %}
 
     <div class="sidebar-foot">
       <span class="dot {{ '' if settings.play_on_server else 'off' }}"></span>
-      Server speaker {{ 'on' if settings.play_on_server else 'off' }}
+      {{ _('Server speaker on') if settings.play_on_server else _('Server speaker off') }}
       <span id="playerState" class="muted" data-url="{{ url_for('api_player') }}"></span>
     </div>
   </aside>
@@ -41,16 +63,16 @@
 
   <div class="main">
     <header class="toolbar">
-      <button class="btn ghost icon" id="sidebarBtn" type="button" title="Toggle sidebar" aria-label="Toggle sidebar">{{ icon('sidebar') }}</button>
+      <button class="btn ghost icon" id="sidebarBtn" type="button" title="{{ _('Toggle sidebar') }}" aria-label="{{ _('Toggle sidebar') }}">{{ icon('sidebar') }}</button>
       <h1>{% block heading %}{% endblock %}</h1>
       <div class="spacer"></div>
       {% block toolbar %}{% endblock %}
-      <button class="btn" id="stopBtn" type="button" data-url="{{ url_for('player_stop') }}" title="Stop playback on the server and clear the queue">
-        {{ icon('stop') }}<span class="hide-sm">Stop</span>
+      <button class="btn" id="stopBtn" type="button" data-url="{{ url_for('player_stop') }}" title="{{ _('Stop playback on the server and clear the queue') }}">
+        {{ icon('stop') }}<span class="hide-sm">{{ _('Stop') }}</span>
       </button>
-      <button class="btn" id="autoBtn" type="button" title="Auto-play new messages in this browser">
+      <button class="btn" id="autoBtn" type="button" title="{{ _('Auto-play new messages in this browser') }}">
         <span class="ic-on" hidden>{{ icon('speaker-on') }}</span><span class="ic-off">{{ icon('speaker-off') }}</span>
-        <span class="hide-sm">Auto-play</span>
+        <span class="hide-sm">{{ _('Auto-play') }}</span>
       </button>
     </header>
 
@@ -66,6 +88,7 @@
   {% endwith %}
 </div>
 
+<script>window.I18N = {{ js_i18n|tojson }};</script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 {% block scripts %}{% endblock %}
 </body>
