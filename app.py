@@ -905,23 +905,32 @@ def download_link(url):
                             headers={"User-Agent": "appmsn/1.0", "Accept": "audio/*, */*;q=0.5"})
     except requests.RequestException:
         raise SpeechError(_("Could not download the link: the Pi cannot reach {host}.", host=host))
+    unreachable = _("Could not download the link: the Pi cannot reach {host}.", host=host)
     with resp:
         if resp.status_code >= 400:
             raise SpeechError(_("The link answered with error {code}.", code=resp.status_code))
         ctype = resp.headers.get("Content-Type", "").split(";")[0].strip().lower()
         if ctype in STREAM_TYPES or any(h.lower().startswith("icy-") for h in resp.headers):
             return None                                   # internet radio / playlist: stream it
-        size = int(resp.headers.get("Content-Length") or 0)
+        try:
+            size = int(resp.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0                                      # broken header: find out while reading
         if size > LINK_MAX_BYTES:
             return None
         chunks = resp.iter_content(64 * 1024)
         head = b""
-        for chunk in chunks:
-            head += chunk
-            if len(head) >= 16:
-                break
+        try:
+            for chunk in chunks:
+                head += chunk
+                if len(head) >= 16:
+                    break
+        except requests.RequestException:
+            raise SpeechError(unreachable)
+        if not head:
+            raise SpeechError(_("The link gave an empty file."))
         kind = sniff_audio(head)
-        if kind == "html" or ctype in ("text/html", "application/xhtml+xml"):
+        if kind == "html" or (kind is None and ctype in ("text/html", "application/xhtml+xml")):
             if urlparse(resp.url).path != urlparse(url).path and "login" in resp.url.lower():
                 raise SpeechError(_("The link asks for a login, so the Pi cannot download it. Use a public download link."))
             raise SpeechError(_("The link opened a web page, not an audio file. Use a direct link to the file."))
@@ -929,24 +938,28 @@ def download_link(url):
         if ext is None:
             raise SpeechError(_("The link is not an audio file (MP3, M4A, OGG, WAV or FLAC)."))
         filename = f"{uuid.uuid4().hex}{ext}"
-        path = os.path.join(AUDIO_DIR, filename)
+        part = os.path.join(AUDIO_DIR, filename) + ".part"
         total = len(head)
+        error = None
         try:
-            with open(path + ".part", "wb") as f:
+            with open(part, "wb") as f:
                 f.write(head)
                 for chunk in chunks:
                     total += len(chunk)
                     if total > LINK_MAX_BYTES or time.monotonic() - started > LINK_TOTAL_SECONDS:
                         raise OverflowError
                     f.write(chunk)
-            os.replace(path + ".part", path)
+            os.replace(part, os.path.join(AUDIO_DIR, filename))
         except OverflowError:
-            os.remove(path + ".part")
-            return None                                   # endless stream or huge file: stream it
-        except (OSError, requests.RequestException):
-            if os.path.exists(path + ".part"):
-                os.remove(path + ".part")
-            raise SpeechError(_("Could not download the link: the Pi cannot reach {host}.", host=host))
+            filename = None                               # endless stream or huge file: stream it
+        except requests.RequestException:
+            error = unreachable
+        except OSError:
+            error = _("Could not save the file on the Pi (is the storage full?).")
+        if os.path.exists(part):
+            os.remove(part)
+        if error:
+            raise SpeechError(error)
     return filename
 
 

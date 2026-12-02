@@ -201,3 +201,50 @@ def test_sniff_audio():
     assert appmod.sniff_audio(b"\x00\x00\x00\x20ftypM4A ") == ".m4a"
     assert appmod.sniff_audio(b"  \n<!DOCTYPE html>") == "html"
     assert appmod.sniff_audio(b"%PDF-1.4") is None
+
+
+# ---------- edge cases found in QA ----------
+class BrokenAfterStart(FakeResponse):
+    def iter_content(self, size):
+        raise requests.ConnectionError("dropped")
+        yield b""
+
+
+def test_bad_content_length_header(client, web):
+    web["https://x.test/a.mp3"] = {"headers": {"Content-Length": "abc"}}
+    r = client.post("/play-link", json={"url": "https://x.test/a.mp3"})
+    assert r.status_code == 201 and r.get_json()["local"] is True
+
+
+def test_connection_drops_while_reading(client, app, monkeypatch):
+    monkeypatch.setattr(appmod.requests, "get", lambda url, **kw: BrokenAfterStart(url))
+    r = client.post("/play-link", json={"url": "https://x.test/a.mp3"})
+    assert r.status_code == 400 and "cannot reach x.test" in r.get_json()["error"]
+    assert rows() == []
+
+
+def test_real_audio_wins_over_wrong_content_type(client, web):
+    web["https://x.test/a.mp3"] = {"ctype": "text/html"}       # body is a real MP3
+    r = client.post("/play-link", json={"url": "https://x.test/a.mp3"})
+    assert r.status_code == 201 and rows()[0][4].endswith(".mp3")
+
+
+def test_empty_file_rejected(client, web, app):
+    web["https://x.test/a.mp3"] = {"body": b""}
+    r = client.post("/play-link", json={"url": "https://x.test/a.mp3"})
+    assert r.status_code == 400 and "empty" in r.get_json()["error"]
+    assert rows() == []
+    assert [f for f in os.listdir(appmod.AUDIO_DIR) if f.endswith(".part")] == []
+
+
+def test_disk_error_has_its_own_message(client, web, app, monkeypatch):
+    real_open = open
+
+    def fail_open(path, *a, **kw):
+        if str(path).endswith(".part"):
+            raise OSError(28, "No space left on device")
+        return real_open(path, *a, **kw)
+    monkeypatch.setattr("builtins.open", fail_open)
+    r = client.post("/play-link", json={"url": "https://x.test/a.mp3"})
+    assert r.status_code == 400 and "save" in r.get_json()["error"]
+    assert rows() == []

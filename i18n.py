@@ -482,6 +482,8 @@ TH = {
     "The link opened a web page, not an audio file. Use a direct link to the file.":
         "ลิงก์นี้เปิดเป็นหน้าเว็บ ไม่ใช่ไฟล์เสียง กรุณาใช้ลิงก์ที่ชี้ไปที่ไฟล์โดยตรง",
     "The link is not an audio file (MP3, M4A, OGG, WAV or FLAC).": "ลิงก์นี้ไม่ใช่ไฟล์เสียง (MP3, M4A, OGG, WAV หรือ FLAC)",
+    "The link gave an empty file.": "ลิงก์นี้ให้ไฟล์ว่างเปล่า",
+    "Could not save the file on the Pi (is the storage full?).": "บันทึกไฟล์บน Pi ไม่สำเร็จ (พื้นที่เก็บข้อมูลเต็มหรือไม่?)",
 }
 
 # Strings the browser script needs (static/app.js and page scripts use t()).
