@@ -38,6 +38,7 @@
         <td><div class="row-actions">
           <form method="post" action="{{ url_for('user_update', user_id=u.id) }}" class="inline-form">
             <input type="hidden" name="role" value="{{ u.role }}">
+            <input type="text" name="username" value="{{ u.username }}" autocomplete="username" hidden>
             <input type="password" name="password" placeholder="{{ _('New password') }}" aria-label="{{ _('New password for {name}', name=u.username) }}" autocomplete="new-password" required class="sm-input">
             <button class="btn sm" type="submit">{{ _('Set') }}</button>
           </form>

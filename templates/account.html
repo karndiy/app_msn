@@ -12,6 +12,7 @@
   <div class="section">
     <h2 class="section-title">{{ _('Change password') }}</h2>
     <form class="panel stack" method="post">
+      <input type="text" name="username" value="{{ current_user.username }}" autocomplete="username" hidden>
       <input type="password" name="current" placeholder="{{ _('Current password') }}" aria-label="{{ _('Current password') }}" autocomplete="current-password" required>
       <input type="password" name="password" placeholder="{{ _('New password') }}" aria-label="{{ _('New password') }}" autocomplete="new-password" required>
       <input type="password" name="password2" placeholder="{{ _('Repeat new password') }}" aria-label="{{ _('Repeat new password') }}" autocomplete="new-password" required>
