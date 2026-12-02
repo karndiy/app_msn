@@ -185,11 +185,12 @@ TH = {
         "true/false (70% ของความเร็ว) ไม่บังคับ ถ้าไม่ระบุจะใช้ค่าจากการตั้งค่า",
     "optional {min}–{max} = % of normal (e.g. 80 slower, 125 faster); Settings → Voice speed when omitted.":
         "{min}–{max} = % ของความเร็วปกติ (เช่น 80 ช้าลง, 125 เร็วขึ้น) ไม่บังคับ ถ้าไม่ระบุจะใช้ความเร็วจาก การตั้งค่า → เสียง",
-    "optional 1–{max}: how many times the server speaker plays it (default 1).":
-        "1–{max} จำนวนครั้งที่ลำโพงเครื่องแม่ข่ายจะเล่น ไม่บังคับ (ค่าตั้งต้น 1)",
+    "optional 1–{max}: how many times the server speaker plays it (default 1). Works for text and links.":
+        "1–{max} จำนวนครั้งที่ลำโพงเครื่องแม่ข่ายจะเล่น ไม่บังคับ (ค่าตั้งต้น 1) ใช้ได้ทั้งข้อความและลิงก์",
     "optional, Thai/English only: male | female (or ชาย | หญิง) or a voice id; Settings → Voice when omitted. Voice ids:":
         "ไม่บังคับ ใช้ได้เฉพาะภาษาไทย/อังกฤษ: male | female (หรือ ชาย | หญิง) หรือรหัสเสียง ถ้าไม่ระบุจะใช้ การตั้งค่า → เสียง รหัสเสียง:",
-    "http(s) link to play (link also works).": "ลิงก์ http(s) ที่ต้องการเล่น (ใช้ link ได้เช่นกัน)",
+    "http(s) link to play (link also works). Audio links are downloaded and checked first; live radio and video play from the link.":
+        "ลิงก์ http(s) ที่ต้องการเล่น (ใช้ link ได้เช่นกัน) ลิงก์เสียงจะถูกดาวน์โหลดและตรวจสอบก่อน ส่วนวิทยุออนไลน์และวิดีโอจะเล่นจากลิงก์โดยตรง",
     "mode also works; guessed when omitted.": "ใช้ mode ได้เช่นกัน ถ้าไม่ระบุระบบจะเดาให้",
     "optional name shown in History for a link.": "ชื่อที่แสดงในประวัติสำหรับลิงก์ ไม่บังคับ",
     "Python demo sender (mqtt_speak_sender.py in the app folder)": "ตัวอย่างโปรแกรมส่งด้วย Python (mqtt_speak_sender.py ในโฟลเดอร์แอป)",
@@ -473,6 +474,28 @@ TH = {
     "Playing on the server: {title}": "กำลังเล่นที่เครื่องแม่ข่าย: {title}",
     "Saved, but not played on the server speaker (it is off or in quiet hours).":
         "บันทึกแล้ว แต่ไม่ได้เล่นที่ลำโพงเครื่องแม่ข่าย (ปิดอยู่หรืออยู่ในช่วงเวลางดเสียง)",
+
+    # ---- downloading links ----
+    "Could not download the link: the Pi cannot reach {host}.": "ดาวน์โหลดลิงก์ไม่สำเร็จ: Pi เชื่อมต่อ {host} ไม่ได้",
+    "The link answered with error {code}.": "ลิงก์ตอบกลับด้วยข้อผิดพลาด {code}",
+    "The link asks for a login, so the Pi cannot download it. Use a public download link.":
+        "ลิงก์นี้ต้องเข้าสู่ระบบก่อน Pi จึงดาวน์โหลดไม่ได้ กรุณาใช้ลิงก์ดาวน์โหลดแบบสาธารณะ",
+    "The link opened a web page, not an audio file. Use a direct link to the file.":
+        "ลิงก์นี้เปิดเป็นหน้าเว็บ ไม่ใช่ไฟล์เสียง กรุณาใช้ลิงก์ที่ชี้ไปที่ไฟล์โดยตรง",
+    "The link is not an audio file (MP3, M4A, OGG, WAV or FLAC).": "ลิงก์นี้ไม่ใช่ไฟล์เสียง (MP3, M4A, OGG, WAV หรือ FLAC)",
+    "The link gave an empty file.": "ลิงก์นี้ให้ไฟล์ว่างเปล่า",
+    "Could not save the file on the Pi (is the storage full?).": "บันทึกไฟล์บน Pi ไม่สำเร็จ (พื้นที่เก็บข้อมูลเต็มหรือไม่?)",
+
+    # ---- API / MQTT links ----
+    "Play a link (MP3)": "เล่นจากลิงก์ (MP3)",
+    "guessed from the link when omitted": "ถ้าไม่ระบุจะเดาจากลิงก์",
+    "Audio links are downloaded and checked first, so download links without .mp3 in the name work and replay works later. Links behind a login page cannot be downloaded.":
+        "ลิงก์เสียงจะถูกดาวน์โหลดและตรวจสอบก่อน ลิงก์ดาวน์โหลดที่ไม่มี .mp3 ในชื่อจึงใช้ได้ และเล่นซ้ำภายหลังได้ ลิงก์ที่ต้องเข้าสู่ระบบก่อนจะดาวน์โหลดไม่ได้",
+    "The reply says whether it was played: {field} is false when the server speaker is off or in quiet hours.":
+        "ผลตอบกลับบอกว่าเล่นแล้วหรือไม่: {field} เป็น false เมื่อลำโพงเครื่องแม่ข่ายปิดอยู่หรืออยู่ในช่วงเวลางดเสียง",
+    "Sending {url} to /api/speak also works.": "ส่ง {url} ไปที่ /api/speak ก็ใช้ได้เช่นกัน",
+    "Play audio 2 times": "เล่นเสียง 2 ครั้ง",
+    "play an MP3 link 2 times": "เล่นลิงก์ MP3 2 ครั้ง",
 }
 
 # Strings the browser script needs (static/app.js and page scripts use t()).

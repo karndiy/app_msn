@@ -54,9 +54,13 @@ curl -X POST http://appmsn.local/api/speak -H 'X-API-Key: <your-key>' \
 ```
 `Authorization: Bearer <your-key>` also works. Missing or wrong key → `401`.
 
-Play an MP3 (or video) link on the Pi instead: send `{"url": "https://host/song.mp3", "title": "Song",
-"repeat": 1}` (optional `"type": "audio" | "video"`; otherwise guessed from the extension). Logged-in
+Play an MP3 (or video) link on the Pi: `POST /api/play` (same API key) with `{"url": "https://host/song.mp3",
+"title": "Song", "repeat": 1}` (optional `"type": "audio" | "video"`; otherwise guessed from the extension;
+sending `url` to `/api/speak` also works). The reply includes `played_on_server`. Logged-in
 users can do the same from **Play from link** on the Dashboard (`POST /play-link`).
+Audio links are downloaded first (max 50 MB / 60 s), checked by content (MP3, AAC/M4A, OGG, WAV, FLAC;
+a login or web page is rejected with a clear error) and kept in `audio/` for replay and cleanup.
+Internet radio (icy / playlist), files that are too big, and video links are played from the link.
 
 ## API keys
 Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
@@ -124,10 +128,14 @@ Every message on the topic is played on the server (needs "Play new messages on 
 | `https://host/song.mp3` (plain link) | played as audio (ffplay) |
 | `https://host/clip.mp4` | played as fullscreen video on the Pi screen (VLC) |
 | `{"text":"Hello","lang":"en","slow":false}` | spoken |
-| `{"url":"https://host/x","type":"audio\|video","title":"Name"}` | played; `type` (or `mode`) overrides the guess from the file extension |
+| `{"url":"https://host/x","type":"audio\|video","title":"Name","repeat":2}` | played (twice); `type` (or `mode`) overrides the guess from the file extension; `"type":"link"` = guess |
 | `{"type":"stop"}` | stops playback and clears the queue |
 
-Only `http(s)` links are accepted. Messages show in the dashboard/history with an **MQTT** tag.
+Only `http(s)` links are accepted; audio links are downloaded and checked first, like Play from link.
+Messages are queued and handled one at a time on a worker thread (in order), so slow downloads or speech
+never block the MQTT connection; `{"type":"stop"}` acts at once and drops queued messages. The status
+shows `pending`. Messages show in the dashboard/history with an **MQTT** tag.
+Sender: `python3 mqtt_speak_sender.py --url http://nas.local/bell.mp3 --title Bell --repeat 2`.
 Video needs the desktop session (don't use `--headless`). Settings → **Stop** also stops playback.
 
 ```bash
