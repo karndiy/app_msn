@@ -350,10 +350,36 @@ code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; background: var(--f
 .toast.hide { opacity: 0; transform: translateY(-6px); transition: all .25s; }
 @keyframes toastIn { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 
+/* help / user manual */
+.help { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
+.help .panel + .panel { margin-top: 0; }
+.help-toc { position: sticky; top: 16px; padding: 14px 8px 10px; }
+.help-toc-title { font-size: 11px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; padding: 0 10px 6px; }
+.help-toc ol { list-style: none; margin: 0; padding: 0; }
+.help-toc a { display: block; padding: 5px 10px; border-radius: 6px; color: var(--text); font-size: 13px; text-decoration: none; }
+.help-toc a:hover { background: var(--fill-2); }
+.prose { padding: 8px 28px 20px; font-size: 14px; line-height: 1.65; max-width: 860px; }
+.prose h1 { font-size: 22px; margin: 18px 0 8px; }
+.prose h2 { font-size: 17px; margin: 28px 0 8px; padding-top: 16px; border-top: 1px solid var(--sep); scroll-margin-top: 16px; }
+.prose h3 { font-size: 15px; margin: 20px 0 6px; scroll-margin-top: 16px; }
+.prose p, .prose ul, .prose ol { margin: 8px 0; }
+.prose ul, .prose ol { padding-left: 22px; }
+.prose li + li { margin-top: 4px; }
+.prose a { color: var(--accent); }
+.prose .table-wrap { overflow-x: auto; margin: 10px 0; border: 1px solid var(--sep); border-radius: 8px; }
+.prose table { font-size: 13px; }
+.prose th, .prose td { padding: 8px 12px; vertical-align: top; }
+.prose pre.code { margin: 10px 0; }
+.prose blockquote { margin: 12px 0; padding: 8px 14px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0; }
+.prose blockquote p { margin: 0; }
+.help-top { margin-top: 24px; font-size: 12px; }
+
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
   .two-col { grid-template-columns: 1fr; }
+  .help { grid-template-columns: 1fr; }
+  .help-toc { position: static; }
 }
 @media (max-width: 760px) {
   .sidebar { transform: translateX(-100%); box-shadow: 0 0 40px rgba(0,0,0,.2); }
@@ -364,4 +390,5 @@ code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; background: var(--f
   .toolbar { padding: 0 12px; }
   .hide-sm { display: none; }
   .form-row { flex-wrap: wrap; }
+  .prose { padding: 4px 16px 16px; }
 }

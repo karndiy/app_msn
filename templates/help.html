@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}{{ _('Help') }}{% endblock %}
+{% block heading %}{{ _('User manual') }}{% endblock %}
+{% block toolbar %}
+<div class="segmented" role="group" aria-label="{{ _('Manual language') }}">
+  {% for code, label in ui_langs.items() %}
+  <a href="{{ url_for('help_page', doc=code) }}" class="{{ 'active' if code == doc_lang }}" lang="{{ code }}">{{ label }}</a>
+  {% endfor %}
+</div>
+{% endblock %}
+{% block content %}
+<div class="help" id="top" lang="{{ doc_lang }}">
+  <nav class="panel help-toc" aria-label="{{ _('Contents') }}">
+    <div class="help-toc-title">{{ _('Contents') }}</div>
+    <ol>
+      {% for anchor, heading in toc %}<li><a href="#{{ anchor }}">{{ heading }}</a></li>{% endfor %}
+    </ol>
+  </nav>
+  <article class="panel prose">
+    <h1>{{ doc_title }}</h1>
+    {{ body }}
+    <p class="help-top"><a href="#top">↑ {{ _('Back to top') }}</a></p>
+  </article>
+</div>
+{% endblock %}

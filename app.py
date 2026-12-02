@@ -24,6 +24,7 @@ try:
 except ImportError:  # app still works with Google only
     edge_tts = None
 
+import docs
 from i18n import UI_LANGS, js_strings, translate
 from mqtt_sub import MqttSubscriber
 
@@ -1184,6 +1185,17 @@ def set_lang(code):
                                   else url_for("index")))
     resp.set_cookie(LANG_COOKIE, code, max_age=5 * 365 * 24 * 3600, samesite="Lax")
     return resp
+
+
+@app.route("/help")
+def help_page():
+    """The user manual, in English or Thai (defaults to the interface language)."""
+    doc_lang = request.args.get("doc")
+    if doc_lang not in docs.GUIDES:
+        doc_lang = ui_lang()
+    title, toc, body = docs.guide(doc_lang)
+    return render_template("help.html", page="help", doc_lang=doc_lang, doc_title=title,
+                           toc=toc, body=body)
 
 
 # ---------- Actions / API ----------

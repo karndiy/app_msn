@@ -29,6 +29,8 @@
       <div class="nav-label">{{ _('Configure') }}</div>
       <a href="{{ url_for('keys') }}" class="{{ 'active' if page == 'keys' }}">{{ icon('key') }} {{ _('API Keys') }}</a>
       <a href="{{ url_for('settings_page') }}" class="{{ 'active' if page == 'settings' }}">{{ icon('settings') }} {{ _('Settings') }}</a>
+      <div class="nav-label">{{ _('Support') }}</div>
+      <a href="{{ url_for('help_page') }}" class="{{ 'active' if page == 'help' }}">{{ icon('help') }} {{ _('Help') }}</a>
     </nav>
 
     <div class="lang-switch" role="group" aria-label="Language · ภาษา">

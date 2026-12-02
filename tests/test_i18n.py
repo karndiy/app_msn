@@ -47,7 +47,7 @@ def test_translate():
     assert translate("Play {n}×", "th", n=2) == "เล่น 2 ครั้ง"
 
 
-@pytest.mark.parametrize("path", ["/", "/history", "/keys", "/settings", "/phrases", "/schedule"])
+@pytest.mark.parametrize("path", ["/", "/history", "/keys", "/settings", "/phrases", "/schedule", "/help"])
 def test_pages_in_thai(client, path):
     client.set_cookie("ui_lang", "th")
     html = client.get(path).get_data(as_text=True)
@@ -74,3 +74,23 @@ def test_errors_in_thai(client):
     assert r.get_json()["error"] == "กรุณาพิมพ์ข้อความ"
     r = client.post("/speak", json={"text": "x", "lang": "th", "repeat": 9})
     assert r.get_json()["error"] == "จำนวนครั้งต้องเป็นตัวเลข 1 ถึง 5"
+
+
+def test_help_manual_follows_language(client):
+    html = client.get("/help").get_data(as_text=True)
+    assert "appmsn User Guide" in html and 'href="#dashboard"' in html
+    client.set_cookie("ui_lang", "th")
+    html = client.get("/help").get_data(as_text=True)
+    assert "คู่มือการใช้งาน appmsn" in html
+    # the manual language can be chosen separately from the interface language
+    html = client.get("/help?doc=en").get_data(as_text=True)
+    assert "appmsn User Guide" in html and 'lang="th"' in html
+    assert "คู่มือการใช้งาน appmsn" in client.get("/help?doc=xx").get_data(as_text=True)
+
+
+def test_markdown_renderer_escapes_html():
+    import docs
+    title, toc, html = docs.render("# T\n\n## A <b>\n\n<script>x</script> **b** `c` [l](https://x.y)\n")
+    assert title == "T" and toc[0][1] == "A <b>"
+    assert "<script>" not in html and "&lt;script&gt;" in html
+    assert "<strong>b</strong>" in html and "<code>c</code>" in html and '<a href="https://x.y">l</a>' in html

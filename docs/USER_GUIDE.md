@@ -12,6 +12,11 @@ There is no login: anyone on the same network can open it.
   Settings → Appearance. Each browser remembers its own choice. On first visit the app follows the
   browser's language.
 
+## Help (this manual)
+Click **Help** at the bottom of the left sidebar to read this manual inside the app. It opens in the
+interface language; use the **English / ไทย** switch at the top right to read the other language.
+**Contents** on the left jumps to each section.
+
 ## Dashboard
 | Part | What it does |
 |---|---|
