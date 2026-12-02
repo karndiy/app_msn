@@ -4,6 +4,7 @@ import functools
 import hashlib
 import os
 import queue
+import re
 import secrets
 import shutil
 import sqlite3
@@ -16,8 +17,9 @@ from importlib.metadata import PackageNotFoundError, version as pkg_version
 
 import click
 from flask import (Flask, abort, flash, g, has_request_context, jsonify, make_response,
-                   redirect, render_template, request, send_from_directory, url_for)
+                   redirect, render_template, request, send_from_directory, session, url_for)
 from gtts import gTTS
+from werkzeug.security import check_password_hash, generate_password_hash
 
 try:
     import edge_tts  # Microsoft neural voices (online), men and women for Thai and English
@@ -149,6 +151,9 @@ def _secret_key():
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = _secret_key()
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"   # other sites can't post forms with our login
+app.config["SESSION_COOKIE_HTTPONLY"] = True
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(days=30)
 LANG_COOKIE = "ui_lang"
 
 
@@ -255,6 +260,16 @@ def init_db():
                    created_at TEXT    NOT NULL
                )"""
         )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS users (
+                   id            INTEGER PRIMARY KEY AUTOINCREMENT,
+                   username      TEXT    NOT NULL UNIQUE COLLATE NOCASE,
+                   password_hash TEXT    NOT NULL,
+                   role          TEXT    NOT NULL DEFAULT 'user',   -- admin | user
+                   created_at    TEXT    NOT NULL,
+                   last_login_at TEXT
+               )"""
+        )
 
 
 def now_iso():
@@ -299,7 +314,8 @@ def inject_globals():
             "edge_ok": edge_tts is not None, "speed_levels": SPEED_LEVELS,
             "speed_min": SPEED_MIN, "speed_max": SPEED_MAX, "chimes": CHIMES,
             "weekdays": WEEKDAYS, "repeat_max": REPEAT_MAX, "_": _, "ui_lang": ui_lang(),
-            "ui_langs": UI_LANGS, "js_i18n": js_strings(ui_lang())}
+            "ui_langs": UI_LANGS, "js_i18n": js_strings(ui_lang()),
+            "current_user": current_user(), "is_admin": is_admin(), "roles": ROLES}
 
 
 # ---------- API keys ----------
@@ -333,6 +349,256 @@ def require_api_key(view):
         db.commit()
         return view(*args, **kwargs)
     return wrapped
+
+
+# ---------- Login and roles ----------
+ROLES = {"admin": "Admin", "user": "User"}
+PASSWORD_MIN = 6
+USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
+
+# Who may open what. Everything not listed needs a logged-in user (role "user" or "admin").
+PUBLIC_ENDPOINTS = {"static", "login", "setup", "set_lang", "api_health", "api_speak"}
+ADMIN_ENDPOINTS = {
+    "keys", "settings_page", "test_sound", "preview_voice", "test_chime", "mqtt_status",
+    "phrase_delete", "schedule_toggle", "schedule_run", "schedule_delete", "delete",
+    "users", "user_update", "user_delete",
+}
+ADMIN_POST_ENDPOINTS = {"phrases", "schedule"}   # anyone may view these pages, only admins change them
+
+_login_failures: dict[str, list[float]] = {}
+LOGIN_MAX_FAILS, LOGIN_WINDOW = 10, 300          # 10 wrong passwords in 5 minutes -> wait
+
+
+def user_count():
+    return get_db().execute("SELECT COUNT(*) FROM users").fetchone()[0]
+
+
+def admin_count():
+    return get_db().execute("SELECT COUNT(*) FROM users WHERE role = 'admin'").fetchone()[0]
+
+
+def _session_tag(row):
+    """Changes when the password changes, so other logged-in browsers are signed out."""
+    return hashlib.sha256(row["password_hash"].encode()).hexdigest()[:16]
+
+
+def current_user():
+    if "user" not in g:
+        g.user = None
+        uid = session.get("uid")
+        if uid is not None:
+            row = get_db().execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+            if row is not None and session.get("tag") == _session_tag(row):
+                g.user = row
+            else:
+                session.clear()
+    return g.user
+
+
+def is_admin():
+    u = current_user()
+    return u is not None and u["role"] == "admin"
+
+
+def login_user(row):
+    session.clear()
+    session.permanent = True
+    session["uid"], session["tag"] = row["id"], _session_tag(row)
+    db = get_db()
+    db.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now_iso(), row["id"]))
+    db.commit()
+    g.pop("user", None)
+
+
+def create_user(username, password, role="user", db=None):
+    """Add an account; returns an error message (translated) or None."""
+    db = db or get_db()
+    username = (username or "").strip()
+    if not USERNAME_RE.match(username):
+        return _("Username: 2–32 letters, numbers, dot, dash or underscore.")
+    if len(password or "") < PASSWORD_MIN:
+        return _("Password must be at least {n} characters.", n=PASSWORD_MIN)
+    if role not in ROLES:
+        return _("Unknown role.")
+    if db.execute("SELECT 1 FROM users WHERE username = ?", (username,)).fetchone():
+        return _("That username is already taken.")
+    db.execute("INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+               (username, generate_password_hash(password), role, now_iso()))
+    db.commit()
+    return None
+
+
+def _wants_json():
+    return (request.path.startswith("/api/") or request.is_json
+            or request.accept_mimetypes.best == "application/json"
+            or request.headers.get("Sec-Fetch-Mode") == "cors"
+            or (request.method == "POST" and request.headers.get("Sec-Fetch-Dest") == "empty"))
+
+
+def _safe_next(nxt):
+    return nxt if nxt and nxt.startswith("/") and not nxt.startswith("//") else url_for("index")
+
+
+@app.before_request
+def check_access():
+    ep = request.endpoint
+    if ep is None or ep in PUBLIC_ENDPOINTS:
+        return None
+    if user_count() == 0:                      # first start: create the first admin
+        return redirect(url_for("setup"))
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        origin = request.headers.get("Origin")
+        if origin and origin.split("://", 1)[-1] != request.host:
+            return jsonify(error=_("Request from another site was blocked.")), 403
+    user = current_user()
+    if user is None:
+        if _wants_json():
+            return jsonify(error=_("Please log in again.")), 401
+        return redirect(url_for("login", next=request.full_path.rstrip("?")))
+    need_admin = ep in ADMIN_ENDPOINTS or (ep in ADMIN_POST_ENDPOINTS and request.method == "POST")
+    if need_admin and user["role"] != "admin":
+        if _wants_json():
+            return jsonify(error=_("Only an admin can do this.")), 403
+        return render_template("denied.html", page=""), 403
+    return None
+
+
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    if user_count() == 0:
+        return redirect(url_for("setup"))
+    nxt = request.values.get("next", "")
+    error = None
+    if request.method == "POST":
+        ip = request.remote_addr or "?"
+        now = time.monotonic()
+        fails = [t for t in _login_failures.get(ip, []) if now - t < LOGIN_WINDOW]
+        _login_failures[ip] = fails
+        username = request.form.get("username", "").strip()
+        if len(fails) >= LOGIN_MAX_FAILS:
+            error = _("Too many failed attempts. Try again in a few minutes.")
+        else:
+            row = get_db().execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
+            if row and check_password_hash(row["password_hash"], request.form.get("password", "")):
+                _login_failures.pop(ip, None)
+                login_user(row)
+                return redirect(_safe_next(nxt))
+            fails.append(now)
+            error = _("Wrong username or password.")
+        return render_template("login.html", mode="login", error=error, next=nxt,
+                               username=username), 401
+    if current_user():
+        return redirect(_safe_next(nxt))
+    return render_template("login.html", mode="login", error=None, next=nxt, username="")
+
+
+@app.route("/setup", methods=["GET", "POST"])
+def setup():
+    """First start only: create the first admin account."""
+    if user_count() > 0:
+        return redirect(url_for("login"))
+    error = None
+    username = request.form.get("username", "admin").strip()
+    if request.method == "POST":
+        if request.form.get("password") != request.form.get("password2"):
+            error = _("The two passwords are different.")
+        else:
+            error = create_user(username, request.form.get("password"), "admin")
+        if error is None:
+            login_user(get_db().execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone())
+            flash(_("Admin account created. Welcome!"), "success")
+            return redirect(url_for("index"))
+    return render_template("login.html", mode="setup", error=error, next="", username=username)
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("login"))
+
+
+@app.route("/account", methods=["GET", "POST"])
+def account():
+    """Every user can change their own password."""
+    user = current_user()
+    if request.method == "POST":
+        f = request.form
+        if not check_password_hash(user["password_hash"], f.get("current", "")):
+            flash(_("Current password is wrong."), "error")
+        elif len(f.get("password", "")) < PASSWORD_MIN:
+            flash(_("Password must be at least {n} characters.", n=PASSWORD_MIN), "error")
+        elif f.get("password") != f.get("password2"):
+            flash(_("The two passwords are different."), "error")
+        else:
+            db = get_db()
+            db.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                       (generate_password_hash(f["password"]), user["id"]))
+            db.commit()
+            login_user(db.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone())
+            flash(_("Password changed. Other browsers using this account were logged out."), "success")
+        return redirect(url_for("account"))
+    return render_template("account.html", page="account")
+
+
+@app.route("/users", methods=["GET", "POST"])
+def users():
+    if request.method == "POST":
+        f = request.form
+        error = create_user(f.get("username"), f.get("password"), f.get("role", "user"))
+        if error:
+            flash(error, "error")
+        else:
+            flash(_("Account {name} added.", name=f.get("username", "").strip()), "success")
+        return redirect(url_for("users"))
+    rows = get_db().execute("SELECT * FROM users ORDER BY role, username COLLATE NOCASE").fetchall()
+    return render_template("users.html", page="users", users=rows, me=current_user()["id"])
+
+
+def _get_user(user_id):
+    row = get_db().execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if row is None:
+        abort(404)
+    return row
+
+
+@app.post("/users/<int:user_id>")
+def user_update(user_id):
+    """Change an account's role and/or set a new password."""
+    row = _get_user(user_id)
+    db = get_db()
+    role = request.form.get("role", row["role"])
+    password = request.form.get("password", "")
+    if role not in ROLES:
+        flash(_("Unknown role."), "error")
+    elif row["role"] == "admin" and role != "admin" and admin_count() <= 1:
+        flash(_("There must always be at least one admin."), "error")
+    elif password and len(password) < PASSWORD_MIN:
+        flash(_("Password must be at least {n} characters.", n=PASSWORD_MIN), "error")
+    else:
+        db.execute("UPDATE users SET role = ? WHERE id = ?", (role, user_id))
+        if password:
+            db.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                       (generate_password_hash(password), user_id))
+        db.commit()
+        if user_id == current_user()["id"] and password:
+            login_user(_get_user(user_id))
+        flash(_("Account {name} updated.", name=row["username"]), "success")
+    return redirect(url_for("users"))
+
+
+@app.post("/users/<int:user_id>/delete")
+def user_delete(user_id):
+    row = _get_user(user_id)
+    if user_id == current_user()["id"]:
+        flash(_("You cannot delete your own account."), "error")
+    elif row["role"] == "admin" and admin_count() <= 1:
+        flash(_("There must always be at least one admin."), "error")
+    else:
+        db = get_db()
+        db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        db.commit()
+        flash(_("Account {name} deleted.", name=row["username"]), "success")
+    return redirect(url_for("users"))
 
 
 # ---------- Server-side playback (queued, one at a time) ----------
@@ -1312,6 +1578,40 @@ def start_background():
         mqtt_client.reconfigure(get_settings())
     start_scheduler()
 
+@app.cli.command("create-user")
+@click.argument("username")
+@click.option("--role", type=click.Choice(list(ROLES)), default="user", show_default=True)
+@click.password_option()
+def create_user_cmd(username, role, password):
+    """Add a login account (use --role admin for an administrator)."""
+    error = create_user(username, password, role)
+    if error:
+        raise click.ClickException(error)
+    click.echo(f"Created {role} {username}")
+
+
+@app.cli.command("set-password")
+@click.argument("username")
+@click.password_option()
+def set_password_cmd(username, password):
+    """Reset a user's password (e.g. a forgotten admin password)."""
+    if len(password) < PASSWORD_MIN:
+        raise click.ClickException(f"Password must be at least {PASSWORD_MIN} characters.")
+    db = get_db()
+    cur = db.execute("UPDATE users SET password_hash = ? WHERE username = ?",
+                     (generate_password_hash(password), username))
+    db.commit()
+    if cur.rowcount == 0:
+        raise click.ClickException(f"No user named {username}")
+    click.echo(f"Password changed for {username}")
+
+
+@app.cli.command("list-users")
+def list_users_cmd():
+    """Show all login accounts."""
+    for r in get_db().execute("SELECT * FROM users ORDER BY id"):
+        click.echo(f"{r['id']:>3}  {r['role']:<6} {r['username']:<20} last login: {r['last_login_at'] or '-'}")
+
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 80))
@@ -1325,3 +1625,4 @@ if __name__ == "__main__":
         # Listen on IPv4 and IPv6: avahi advertises appmsn.local with an IPv6
         # address too, and clients that try it first get "connection refused".
         serve(app, listen=f"0.0.0.0:{port} [::]:{port}", threads=4)
+

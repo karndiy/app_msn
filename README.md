@@ -13,6 +13,20 @@ python3 -m venv .venv
 Run as a boot service + Pi tuning: `sudo bash optimize_pi.sh` (add `--headless` to drop the desktop).
 Note: gTTS calls Google's TTS service, so internet access is required.
 
+## Login and roles
+- First start: the app asks for the **admin account** (`/setup`). Create it right away.
+- **admin** can do everything (Users, API Keys, Settings, phrases, schedules, delete messages).
+  **user** can speak, stop, replay, play quick phrases and view History / Schedule / Help.
+- Admins manage accounts on the **Users** page; everyone changes their own password under **My account**.
+- Passwords are hashed (werkzeug scrypt); sessions last 30 days and end when the password changes.
+  10 wrong passwords from one address in 5 minutes blocks login for a while.
+- `/api/speak` (API key), `/api/health` and MQTT need no login. `GET /api/speeches` needs a logged-in browser.
+```bash
+.venv/bin/flask --app app create-user <name> --role admin   # or --role user (default)
+.venv/bin/flask --app app set-password <name>               # forgotten password
+.venv/bin/flask --app app list-users
+```
+
 ## Voices (Thai / English, men & women)
 Choose them in **Settings → Voice**, with a **Preview** button for each:
 - Thai: Google (woman), Microsoft Premwadee (woman), Microsoft Niwat (man)
@@ -49,7 +63,7 @@ Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
 ```
 `GET /api/speeches?after_id=N` returns messages newer than id N.
 
-## Announcements (no login needed)
+## Announcements
 - **Quick phrases** – save messages you use often (button name, text, language, man/woman voice,
   repeat 1–5×). They show as one-click buttons on the Dashboard.
 - **Schedule** – speak a message at a set time: on chosen weekdays (Every day, Mon–Fri, …) or once on

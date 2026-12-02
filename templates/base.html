@@ -14,7 +14,8 @@
      data-last-id="{{ last_id }}"
      data-server-play="{{ 1 if settings.play_on_server else 0 }}"
      data-audio-url="{{ url_for('audio', filename='') }}"
-     data-speeches-url="{{ url_for('api_speeches') }}">
+     data-speeches-url="{{ url_for('api_speeches') }}"
+     data-admin="{{ 1 if is_admin else 0 }}">
   <aside class="sidebar" id="sidebar">
     <div class="traffic" aria-hidden="true"><span></span><span></span><span></span></div>
     <div class="brand"><span class="logo">{{ icon('wave') }}</span> Speak</div>
@@ -26,9 +27,12 @@
       <div class="nav-label">{{ _('Announce') }}</div>
       <a href="{{ url_for('phrases') }}" class="{{ 'active' if page == 'phrases' }}">{{ icon('bolt') }} {{ _('Quick phrases') }}</a>
       <a href="{{ url_for('schedule') }}" class="{{ 'active' if page == 'schedule' }}">{{ icon('clock') }} {{ _('Schedule') }}</a>
+      {% if is_admin %}
       <div class="nav-label">{{ _('Configure') }}</div>
+      <a href="{{ url_for('users') }}" class="{{ 'active' if page == 'users' }}">{{ icon('users') }} {{ _('Users') }}</a>
       <a href="{{ url_for('keys') }}" class="{{ 'active' if page == 'keys' }}">{{ icon('key') }} {{ _('API Keys') }}</a>
       <a href="{{ url_for('settings_page') }}" class="{{ 'active' if page == 'settings' }}">{{ icon('settings') }} {{ _('Settings') }}</a>
+      {% endif %}
       <div class="nav-label">{{ _('Support') }}</div>
       <a href="{{ url_for('help_page') }}" class="{{ 'active' if page == 'help' }}">{{ icon('help') }} {{ _('Help') }}</a>
     </nav>
@@ -38,6 +42,16 @@
       <a href="{{ url_for('set_lang', code=code, next=request.full_path) }}" class="{{ 'active' if code == ui_lang }}" lang="{{ code }}">{{ label }}</a>
       {% endfor %}
     </div>
+
+    {% if current_user %}
+    <div class="user-box">
+      <a class="name" href="{{ url_for('account') }}" title="{{ _('My account') }}">{{ current_user.username }}</a>
+      <span class="tag role-{{ current_user.role }}">{{ _(roles[current_user.role]) }}</span>
+      <form method="post" action="{{ url_for('logout') }}">
+        <button class="btn ghost icon sm" type="submit" title="{{ _('Log out') }}" aria-label="{{ _('Log out') }}">{{ icon('logout') }}</button>
+      </form>
+    </div>
+    {% endif %}
 
     <div class="sidebar-foot">
       <span class="dot {{ '' if settings.play_on_server else 'off' }}"></span>

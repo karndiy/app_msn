@@ -3,6 +3,7 @@
 {% block title %}{{ _('Quick phrases') }}{% endblock %}
 {% block heading %}{{ _('Quick phrases') }}{% endblock %}
 {% block content %}
+{% if is_admin %}
 <div class="section">
   <h2 class="section-title">{{ _('New phrase') }}</h2>
   <form class="panel stack" method="post">
@@ -21,6 +22,7 @@
     </div>
   </form>
 </div>
+{% endif %}
 
 <div class="section">
   <h2 class="section-title">{{ _('Saved phrases') }}</h2>
@@ -36,9 +38,11 @@
         <td class="hide-sm muted">{{ _(languages.get(p.lang, p.lang)) }}{{ ' · ' ~ _({'male': 'Man', 'female': 'Woman'}.get(p.voice, p.voice)) if p.voice }}{{ ' · ' ~ p.repeat ~ '×' if p.repeat > 1 }}</td>
         <td><div class="row-actions">
           <button class="btn sm" type="button" data-phrase="{{ url_for('phrase_speak', phrase_id=p.id) }}">{{ icon('play') }} {{ _('Speak') }}</button>
+          {% if is_admin %}
           <form method="post" action="{{ url_for('phrase_delete', phrase_id=p.id) }}" data-confirm="{{ _('Delete this phrase?') }}">
-            <button class="btn ghost icon sm danger" type="submit" title="Delete">{{ icon('trash') }}</button>
+            <button class="btn ghost icon sm danger" type="submit" title="{{ _('Delete') }}">{{ icon('trash') }}</button>
           </form>
+          {% endif %}
         </div></td>
       </tr>
       {% endfor %}

@@ -139,10 +139,10 @@ const Speak = (() => {
       <div class="row-actions">
         <button class="btn ghost icon sm" type="button" data-replay="${esc(s.replay_url)}" title="${esc(t('Play again on the server speaker'))}">${ICONS.replay}</button>
         <a class="btn ghost icon sm" href="${esc(s.download_url)}" title="${esc(link ? t('Open link') : t('Download MP3'))}"${link ? ' target="_blank" rel="noopener"' : ''}>${ICONS.download}</a>
-        <form method="post" action="${s.delete_url}" data-confirm="${esc(t('Delete this message?'))}">
+        ${app.dataset.admin === '1' ? `<form method="post" action="${s.delete_url}" data-confirm="${esc(t('Delete this message?'))}">
           <input type="hidden" name="next" value="${esc(location.pathname + location.search)}">
           <button class="btn ghost icon sm danger" type="submit" title="${esc(t('Delete'))}">${ICONS.trash}</button>
-        </form>
+        </form>` : ''}
       </div>`;
     return li;
   }
@@ -180,6 +180,7 @@ const Speak = (() => {
     polling = true;
     try {
       const r = await fetch(`${app.dataset.speechesUrl}?after_id=${lastId}`);
+      if (r.status === 401) { location.reload(); return; }   // logged out: go to the login page
       if (r.ok) addSpeeches(await r.json());
     } catch { /* server briefly unavailable; retry next tick */ }
     finally { polling = false; }

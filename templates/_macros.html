@@ -22,6 +22,8 @@
 {%- elif name == 'stop' -%}<rect x="6" y="6" width="12" height="12" rx="2"/>
 {%- elif name == 'replay' -%}<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="m10 9 5 3-5 3z"/>
 {%- elif name == 'help' -%}<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6"/><path d="M12 17.2v.1"/>
+{%- elif name == 'users' -%}<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/>
+{%- elif name == 'logout' -%}<path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"/><path d="M10 17l-5-5 5-5M5 12h11"/>
 {%- elif name == 'moon' -%}<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>
 {%- endif -%}
 </svg>
@@ -42,10 +44,12 @@
   <div class="row-actions">
     <button class="btn ghost icon sm" type="button" data-replay="{{ url_for('replay', speech_id=s.id) }}" title="{{ _('Play again on the server speaker') }}">{{ icon('replay') }}</button>
     <a class="btn ghost icon sm" href="{{ media_url(s, download=True) }}" title="{{ _('Download MP3') if s.kind == 'tts' else _('Open link') }}"{% if s.kind != 'tts' %} target="_blank" rel="noopener"{% endif %}>{{ icon('download') }}</a>
+    {% if is_admin %}
     <form method="post" action="{{ url_for('delete', speech_id=s.id) }}" data-confirm="{{ _('Delete this message?') }}">
       <input type="hidden" name="next" value="{{ next_url }}">
       <button class="btn ghost icon sm danger" type="submit" title="{{ _('Delete') }}">{{ icon('trash') }}</button>
     </form>
+    {% endif %}
   </div>
 </li>
 {%- endmacro %}

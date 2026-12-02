@@ -43,7 +43,7 @@
 
     {% if phrases %}
     <div class="section">
-      <h2 class="section-title">{{ _('Quick phrases') }} <a class="more" href="{{ url_for('phrases') }}">{{ _('Manage') }}</a></h2>
+      <h2 class="section-title">{{ _('Quick phrases') }} {% if is_admin %}<a class="more" href="{{ url_for('phrases') }}">{{ _('Manage') }}</a>{% endif %}</h2>
       <div class="panel chips">
         {% for p in phrases %}
         <button class="btn chip" type="button" data-phrase="{{ url_for('phrase_speak', phrase_id=p.id) }}" title="{{ p.text }}">{{ icon('bolt') }} {{ p.label }}</button>
@@ -86,7 +86,7 @@
         <div class="form-row"><div class="lbl"><b>{{ sch.text|truncate(60) }}</b><small>{{ days_label(sch) }}</small></div>
           <span class="muted">{{ day_time(when) }}</span></div>
         {% else %}
-        <div class="form-row"><span class="muted">{{ _('Nothing scheduled.') }} <a href="{{ url_for('schedule') }}">{{ _('Add one…') }}</a></span></div>
+        <div class="form-row"><span class="muted">{{ _('Nothing scheduled.') }}{% if is_admin %} <a href="{{ url_for('schedule') }}">{{ _('Add one…') }}</a>{% endif %}</span></div>
         {% endfor %}
       </div>
     </div>
@@ -104,7 +104,7 @@
           <span class="muted">{{ (settings.quiet_start ~ '–' ~ settings.quiet_end) if settings.quiet_enabled else _('Off') }}</span></div>
         <div class="form-row"><div class="lbl"><b>{{ _('Check interval') }}</b><small>{{ _('How often browsers look for new messages') }}</small></div>
           <span class="muted">{{ _('{n} s', n=settings.poll_seconds) }}</span></div>
-        <div class="form-row"><a href="{{ url_for('settings_page') }}">{{ _('Open Settings…') }}</a></div>
+        {% if is_admin %}<div class="form-row"><a href="{{ url_for('settings_page') }}">{{ _('Open Settings…') }}</a></div>{% endif %}
       </div>
     </div>
   </div>

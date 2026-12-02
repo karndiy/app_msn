@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ _('Users') }}{% endblock %}
+{% block heading %}{{ _('Users') }}{% endblock %}
+{% block content %}
+<div class="section">
+  <h2 class="section-title">{{ _('Add user') }}</h2>
+  <form class="panel stack" method="post">
+    <div class="bar-row">
+      <input type="text" name="username" placeholder="{{ _('Username') }}" aria-label="{{ _('Username') }}" autocapitalize="none" autocomplete="off" required>
+      <input type="password" name="password" placeholder="{{ _('Password') }}" aria-label="{{ _('Password') }}" autocomplete="new-password" required>
+      <select name="role" aria-label="{{ _('Role') }}">
+        {% for key, label in roles.items() %}<option value="{{ key }}" {{ 'selected' if key == 'user' }}>{{ _(label) }}</option>{% endfor %}
+      </select>
+      <button class="btn primary" type="submit">{{ _('Add user') }}</button>
+    </div>
+  </form>
+  <p class="hint muted">{{ _('User: speak, stop, play quick phrases, see History and Schedule. Admin: everything, including Settings, API Keys, phrases, schedules and users.') }}</p>
+</div>
+
+<div class="section">
+  <h2 class="section-title">{{ _('Accounts') }}</h2>
+  <div class="panel">
+    <table>
+      <thead><tr><th>{{ _('Username') }}</th><th>{{ _('Role') }}</th><th class="hide-sm">{{ _('Last login') }}</th><th></th></tr></thead>
+      <tbody>
+      {% for u in users %}
+      <tr>
+        <td><b>{{ u.username }}</b>{% if u.id == me %} <span class="muted">({{ _('you') }})</span>{% endif %}</td>
+        <td colspan="1">
+          <form method="post" action="{{ url_for('user_update', user_id=u.id) }}" class="inline-form">
+            <select name="role" aria-label="{{ _('Role') }}" onchange="this.form.submit()">
+              {% for key, label in roles.items() %}<option value="{{ key }}" {{ 'selected' if key == u.role }}>{{ _(label) }}</option>{% endfor %}
+            </select>
+          </form>
+        </td>
+        <td class="hide-sm muted">{{ u.last_login_at.replace('T', ' ') if u.last_login_at else '–' }}</td>
+        <td><div class="row-actions">
+          <form method="post" action="{{ url_for('user_update', user_id=u.id) }}" class="inline-form">
+            <input type="hidden" name="role" value="{{ u.role }}">
+            <input type="password" name="password" placeholder="{{ _('New password') }}" aria-label="{{ _('New password for {name}', name=u.username) }}" autocomplete="new-password" required class="sm-input">
+            <button class="btn sm" type="submit">{{ _('Set') }}</button>
+          </form>
+          {% if u.id != me %}
+          <form method="post" action="{{ url_for('user_delete', user_id=u.id) }}" data-confirm="{{ _('Delete account {name}?', name=u.username) }}">
+            <button class="btn ghost icon sm danger" type="submit" title="{{ _('Delete') }}" aria-label="{{ _('Delete') }}">{{ icon('trash') }}</button>
+          </form>
+          {% endif %}
+        </div></td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

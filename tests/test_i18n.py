@@ -26,6 +26,7 @@ def used_strings():
     # labels translated through a variable: _(name), _(label), ...
     found |= set(appmod.LANGUAGES.values()) | set(appmod.THEMES.values()) | set(appmod.SOURCES.values())
     found |= set(appmod.CHIMES.values()) | {lbl for _v, lbl in appmod.SPEED_LEVELS} | set(appmod.WEEKDAYS)
+    found |= set(appmod.ROLES.values())
     found |= {"Women", "Men", "Man", "Woman", "Audio link", "Video link", "All"}
     return found
 
@@ -64,8 +65,8 @@ def test_lang_switch_cookie_and_accept_language(client):
 
 def test_browser_language_default(app):
     c = app.test_client()
-    assert 'lang="th"' in c.get("/", headers={"Accept-Language": "th-TH,th;q=0.9"}).get_data(as_text=True)
-    assert 'lang="en"' in c.get("/", headers={"Accept-Language": "en-US"}).get_data(as_text=True)
+    assert 'lang="th"' in c.get("/login", headers={"Accept-Language": "th-TH,th;q=0.9"}).get_data(as_text=True)
+    assert 'lang="en"' in c.get("/login", headers={"Accept-Language": "en-US"}).get_data(as_text=True)
 
 
 def test_errors_in_thai(client):

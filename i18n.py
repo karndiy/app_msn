@@ -409,6 +409,57 @@ TH = {
     "Speaking: {text}": "กำลังพูด: {text}",
     "Could not play the sample.": "เล่นเสียงตัวอย่างไม่ได้",
     "Could not play the chime.": "เล่นเสียงนำไม่ได้",
+
+    # ---- login, accounts and roles ----
+    "Admin": "ผู้ดูแลระบบ",
+    "User": "ผู้ใช้",
+    "Role": "สิทธิ์",
+    "Log in": "เข้าสู่ระบบ",
+    "Log out": "ออกจากระบบ",
+    "Create admin account": "สร้างบัญชีผู้ดูแลระบบ",
+    "First start: create the administrator account. The admin can add more users later.":
+        "เริ่มใช้งานครั้งแรก: สร้างบัญชีผู้ดูแลระบบ ผู้ดูแลระบบเพิ่มผู้ใช้คนอื่นได้ภายหลัง",
+    "Repeat password": "ยืนยันรหัสผ่าน",
+    "Wrong username or password.": "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง",
+    "Too many failed attempts. Try again in a few minutes.": "ใส่รหัสผ่านผิดหลายครั้งเกินไป กรุณาลองใหม่ในอีกสักครู่",
+    "Admin account created. Welcome!": "สร้างบัญชีผู้ดูแลระบบแล้ว ยินดีต้อนรับ!",
+    "Please log in again.": "กรุณาเข้าสู่ระบบอีกครั้ง",
+    "Only an admin can do this.": "เฉพาะผู้ดูแลระบบเท่านั้นที่ทำรายการนี้ได้",
+    "Request from another site was blocked.": "บล็อกคำขอที่มาจากเว็บไซต์อื่น",
+    "Admins only": "เฉพาะผู้ดูแลระบบ",
+    "This page is for admins. Ask an admin if you need a change here.":
+        "หน้านี้สำหรับผู้ดูแลระบบ หากต้องการเปลี่ยนแปลง กรุณาติดต่อผู้ดูแลระบบ",
+    "Back to Dashboard": "กลับไปแดชบอร์ด",
+    "My account": "บัญชีของฉัน",
+    "Change password": "เปลี่ยนรหัสผ่าน",
+    "Current password": "รหัสผ่านปัจจุบัน",
+    "New password": "รหัสผ่านใหม่",
+    "Repeat new password": "ยืนยันรหัสผ่านใหม่",
+    "New password for {name}": "รหัสผ่านใหม่ของ {name}",
+    "Current password is wrong.": "รหัสผ่านปัจจุบันไม่ถูกต้อง",
+    "Password must be at least {n} characters.": "รหัสผ่านต้องมีอย่างน้อย {n} ตัวอักษร",
+    "The two passwords are different.": "รหัสผ่านทั้งสองช่องไม่ตรงกัน",
+    "Password changed. Other browsers using this account were logged out.":
+        "เปลี่ยนรหัสผ่านแล้ว เบราว์เซอร์อื่นที่ใช้บัญชีนี้ถูกออกจากระบบ",
+    "Users": "ผู้ใช้งาน",
+    "Add user": "เพิ่มผู้ใช้",
+    "Accounts": "บัญชีผู้ใช้",
+    "Last login": "เข้าสู่ระบบล่าสุด",
+    "you": "คุณ",
+    "Set": "ตั้ง",
+    "Delete account {name}?": "ลบบัญชี {name} หรือไม่?",
+    "Account {name} added.": "เพิ่มบัญชี {name} แล้ว",
+    "Account {name} updated.": "อัปเดตบัญชี {name} แล้ว",
+    "Account {name} deleted.": "ลบบัญชี {name} แล้ว",
+    "That username is already taken.": "ชื่อผู้ใช้นี้มีอยู่แล้ว",
+    "Unknown role.": "ไม่รู้จักสิทธิ์นี้",
+    "Username: 2–32 letters, numbers, dot, dash or underscore.":
+        "ชื่อผู้ใช้: 2–32 ตัว ใช้ตัวอักษรอังกฤษ ตัวเลข จุด ขีด หรือขีดล่าง",
+    "There must always be at least one admin.": "ต้องมีผู้ดูแลระบบอย่างน้อยหนึ่งคนเสมอ",
+    "You cannot delete your own account.": "ไม่สามารถลบบัญชีของตัวเองได้",
+    "User: speak, stop, play quick phrases, see History and Schedule. Admin: everything, including Settings, API Keys, phrases, schedules and users.":
+        "ผู้ใช้: พูด หยุด เล่นข้อความด่วน ดูประวัติและตั้งเวลาประกาศ ผู้ดูแลระบบ: ทำได้ทุกอย่าง รวมถึงการตั้งค่า API Key ข้อความด่วน ตั้งเวลาประกาศ และผู้ใช้งาน",
+    "No announcements yet.": "ยังไม่มีประกาศ",
 }
 
 # Strings the browser script needs (static/app.js and page scripts use t()).

@@ -4,13 +4,43 @@
 
 appmsn turns text into speech and plays it on the Raspberry Pi's speaker. You can type messages,
 save one-click phrases, schedule announcements, and send messages from other programs (API or MQTT).
-There is no login: anyone on the same network can open it.
+Everyone logs in with their own account. There are two roles: **admin** and **user**.
 
 ## Opening the app
 - On the same network, open **http://appmsn.local** in a browser (or the Pi's IP address).
 - **Language:** switch between **English** and **ไทย** at the bottom of the left sidebar, or in
   Settings → Appearance. Each browser remembers its own choice. On first visit the app follows the
   browser's language.
+
+## Logging in
+- The first time the app starts, it asks you to **create the admin account** (username and password).
+  Do this straight away: until then, anyone on the network could create it.
+- After that, open the app and log in with your username and password. You stay logged in on that
+  browser for 30 days, or until you click the **log out** button (bottom of the left sidebar).
+- Your name and role show at the bottom of the sidebar. Click your name to open **My account** and
+  change your password. Changing it logs you out in your other browsers.
+- Forgot the password? Ask an admin to set a new one. If the only admin forgot theirs, see
+  [For administrators](#for-administrators).
+
+## Users and roles
+| | User | Admin |
+|---|---|---|
+| Dashboard: speak, Stop, Auto-play, play again, download | ✓ | ✓ |
+| Play quick phrases | ✓ | ✓ |
+| See History, Schedule and Help | ✓ | ✓ |
+| Add / delete quick phrases | | ✓ |
+| Add, switch on/off, run now, delete announcements | | ✓ |
+| Delete messages | | ✓ |
+| Users, API Keys, Settings | | ✓ |
+
+Admins manage accounts on the **Users** page (Configure section of the sidebar):
+- **Add user:** username (letters, numbers, `.` `-` `_`), password (at least 6 characters) and role.
+- **Role:** change it from the list; it applies immediately.
+- **New password → Set:** gives the account a new password and logs it out everywhere.
+- 🗑 deletes the account. You cannot delete yourself, and there is always at least one admin.
+
+Programs that send messages through the HTTP API or MQTT do not log in: they keep using API keys and
+the MQTT settings.
 
 ## Help (this manual)
 Click **Help** at the bottom of the left sidebar to read this manual inside the app. It opens in the
@@ -96,6 +126,10 @@ Turn on **Settings → MQTT subscriber** and enter the broker, port, login and t
 | Thai text looks wrong | The app ships its own Thai font. Reload the page (Ctrl + F5). |
 
 ## For administrators
+- Add an account from the Pi: `.venv/bin/flask --app app create-user <name> --role admin`
+  (asks for the password; leave out `--role admin` for a normal user)
+- Forgotten password: `.venv/bin/flask --app app set-password <name>`
+- List accounts: `.venv/bin/flask --app app list-users`
 - Restart after an update: `sudo systemctl restart app-msn`
 - Logs: `journalctl -u app-msn -f`
 - Health check: `GET /api/health`
