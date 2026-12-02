@@ -180,7 +180,7 @@ svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none;
 .btn.sm { height: 24px; padding: 0 9px; font-size: 12px; }
 .btn.on { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
 
-input[type=text], input[type=password], input[type=search], input[type=number], input[type=time], input[type=date], select, textarea {
+input[type=text], input[type=password], input[type=url], input[type=search], input[type=number], input[type=time], input[type=date], select, textarea {
   font: inherit; color: var(--text); background: var(--panel);
   border: 1px solid var(--sep); border-radius: 7px; padding: 5px 9px; height: 28px;
   outline: none; transition: box-shadow .15s, border-color .15s;
@@ -396,6 +396,9 @@ code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; background: var(--f
 .inline-form { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .sm-input { width: 130px; }
 .hint { font-size: 12px; margin: 8px 2px 0; }
+#linkForm input[type=url] { width: 100%; height: 32px; }
+.stack .grow { flex: 1; min-width: 140px; }
+.stack small { font-size: 11px; }
 
 /* ---------- Responsive ---------- */
 @media (max-width: 900px) {

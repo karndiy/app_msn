@@ -217,6 +217,34 @@ const Speak = (() => {
     });
   }
 
+  // ---------- Play from link ----------
+  const linkForm = $('#linkForm');
+  if (linkForm) {
+    linkForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('button[type=submit]', linkForm);
+      btn.disabled = true;
+      try {
+        const r = await fetch(linkForm.action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: $('#linkUrl').value, title: $('#linkTitle').value,
+                                 repeat: $('#linkRepeat').value }),
+        });
+        const data = await r.json();
+        if (!r.ok) { toast(data.error || t('Failed'), 'error'); return; }
+        $('#linkUrl').value = ''; $('#linkTitle').value = '';
+        addSpeeches([data], { fromSelf: true });
+        toast(data.message, data.played_on_server ? 'success' : 'info');
+      } catch {
+        toast(t('Could not reach the server.'), 'error');
+      } finally {
+        btn.disabled = false;
+        refreshPlayer();
+      }
+    });
+  }
+
   // ---------- Buttons that POST and report: phrases, run-now, replay, stop ----------
   async function post(url) {
     const r = await fetch(url, { method: 'POST' });

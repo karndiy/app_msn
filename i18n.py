@@ -460,6 +460,19 @@ TH = {
     "User: speak, stop, play quick phrases, see History and Schedule. Admin: everything, including Settings, API Keys, phrases, schedules and users.":
         "ผู้ใช้: พูด หยุด เล่นข้อความด่วน ดูประวัติและตั้งเวลาประกาศ ผู้ดูแลระบบ: ทำได้ทุกอย่าง รวมถึงการตั้งค่า API Key ข้อความด่วน ตั้งเวลาประกาศ และผู้ใช้งาน",
     "No announcements yet.": "ยังไม่มีประกาศ",
+
+    # ---- play from link ----
+    "Play from link": "เล่นจากลิงก์",
+    "Link to an MP3 file": "ลิงก์ไฟล์ MP3",
+    "Name (optional)": "ชื่อ (ไม่บังคับ)",
+    "Plays an MP3 (or other audio) link on the Pi speaker. MP4 and other video links play full screen on the Pi.":
+        "เล่นลิงก์ MP3 (หรือไฟล์เสียงอื่น) ที่ลำโพงของ Pi ลิงก์ MP4 และวิดีโออื่นจะเล่นเต็มจอบน Pi",
+    "Please enter a link.": "กรุณาใส่ลิงก์",
+    "The link must start with http:// or https://, e.g. https://example.com/song.mp3":
+        "ลิงก์ต้องขึ้นต้นด้วย http:// หรือ https:// เช่น https://example.com/song.mp3",
+    "Playing on the server: {title}": "กำลังเล่นที่เครื่องแม่ข่าย: {title}",
+    "Saved, but not played on the server speaker (it is off or in quiet hours).":
+        "บันทึกแล้ว แต่ไม่ได้เล่นที่ลำโพงเครื่องแม่ข่าย (ปิดอยู่หรืออยู่ในช่วงเวลางดเสียง)",
 }
 
 # Strings the browser script needs (static/app.js and page scripts use t()).

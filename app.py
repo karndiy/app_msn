@@ -28,7 +28,7 @@ except ImportError:  # app still works with Google only
 
 import docs
 from i18n import UI_LANGS, js_strings, translate
-from mqtt_sub import MqttSubscriber
+from mqtt_sub import MqttSubscriber, guess_kind, is_link
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("APPMSN_DB", os.path.join(BASE_DIR, "tts.db"))
@@ -855,11 +855,21 @@ def create_speech(text, lang=None, slow=None, source="web", voice=None, speed=No
     return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone()
 
 
-def create_link(url, kind, title, source="mqtt"):
-    """Store an audio/video link in history and queue it on the server player."""
+MAX_URL_LEN = 2000
+
+
+def create_link(url, kind=None, title=None, source="mqtt", repeat=1):
+    """Store an audio/video link in history and queue it on the server player.
+    Returns (row, queued): queued is False when the server speaker is off or in quiet hours."""
+    url = (url or "").strip()
+    if not url:
+        raise SpeechError(_("Please enter a link."))
+    if len(url) > MAX_URL_LEN or not is_link(url):
+        raise SpeechError(_("The link must start with http:// or https://, e.g. https://example.com/song.mp3"))
+    kind = kind or guess_kind(url)
     if kind not in ("audio", "video"):
         raise SpeechError(_("Link type must be audio or video."))
-    title = (title or url).strip()[:MAX_TEXT_LEN]
+    title = (title or "").strip()[:MAX_TEXT_LEN] or url
     db = get_db()
     cur = db.execute(
         "INSERT INTO speeches (text, lang, slow, filename, created_at, source, kind, url) "
@@ -867,8 +877,8 @@ def create_link(url, kind, title, source="mqtt"):
         (title, f"link-{uuid.uuid4().hex}", now_iso(), source, kind, url),
     )
     db.commit()
-    play_on_server(url, kind=kind)
-    return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone()
+    queued = play_on_server(url, kind=kind, repeat=repeat)
+    return db.execute("SELECT * FROM speeches WHERE id = ?", (cur.lastrowid,)).fetchone(), queued
 
 
 def handle_mqtt_payload(p):
@@ -882,7 +892,7 @@ def handle_mqtt_payload(p):
                                 voice=p.get("voice"), speed=parse_speed(p.get("speed")),
                                 repeat=parse_repeat(p.get("repeat")))
         else:
-            row = create_link(p["url"], p["kind"], p["title"])
+            row, _queued = create_link(p["url"], p["kind"], p["title"])
         return f"{row['kind']} #{row['id']}: {row['text'][:60]}"
 
 
@@ -1465,8 +1475,24 @@ def help_page():
 
 
 # ---------- Actions / API ----------
+def _link_json(source, data):
+    try:
+        row, queued = create_link(data.get("url") or data.get("link"), data.get("type") or None,
+                                  data.get("title"), source=source,
+                                  repeat=parse_repeat(data.get("repeat")))
+    except SpeechError as exc:
+        return jsonify(error=str(exc)), 400
+    out = to_dict(row)
+    out["played_on_server"] = queued
+    out["message"] = (_("Playing on the server: {title}", title=row["text"][:60]) if queued else
+                      _("Saved, but not played on the server speaker (it is off or in quiet hours)."))
+    return jsonify(out), 201
+
+
 def _speak_json(source):
     data = request.get_json(silent=True) or request.form
+    if source == "api" and (data.get("url") or data.get("link")):
+        return _link_json(source, data)
     slow = data.get("slow")
     if isinstance(slow, str):
         slow = slow.lower() in ("1", "true", "on", "yes")
@@ -1496,12 +1522,25 @@ def speak():
     return redirect(url_for("index"))
 
 
+@app.post("/play-link")
+def play_link():
+    """Play an mp3 (or other audio/video) link on the server, from the Dashboard."""
+    if request.is_json:
+        return _link_json("web", request.get_json(silent=True) or {})
+    resp, _status = _link_json("web", request.form)
+    data = resp.get_json()
+    flash(data.get("message") or data.get("error"), "success" if "error" not in data else "error")
+    return redirect(url_for("index"))
+
+
 @app.post("/api/speak")
 @require_api_key
 def api_speak():
     """For other programs. Header X-API-Key: <key>.
     Body: {"text": "...", "lang": "th", "slow": false, "voice": "male" | "female" | "<voice id>",
-           "speed": 50-200 (% of normal), "repeat": 1-5}"""
+           "speed": 50-200 (% of normal), "repeat": 1-5}
+    or a link to play: {"url": "https://host/song.mp3", "title": "Song", "type": "audio" | "video",
+           "repeat": 1-5}"""
     return _speak_json("api")
 
 

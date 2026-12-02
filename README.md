@@ -54,6 +54,10 @@ curl -X POST http://appmsn.local/api/speak -H 'X-API-Key: <your-key>' \
 ```
 `Authorization: Bearer <your-key>` also works. Missing or wrong key → `401`.
 
+Play an MP3 (or video) link on the Pi instead: send `{"url": "https://host/song.mp3", "title": "Song",
+"repeat": 1}` (optional `"type": "audio" | "video"`; otherwise guessed from the extension). Logged-in
+users can do the same from **Play from link** on the Dashboard (`POST /play-link`).
+
 ## API keys
 Keys are stored in SQLite as SHA-256 hashes; the key itself is shown only once.
 ```bash
