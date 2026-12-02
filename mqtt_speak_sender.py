@@ -9,6 +9,7 @@ Examples:
   python3 mqtt_speak_sender.py "สวัสดีครับ"                       # speak (default language)
   python3 mqtt_speak_sender.py "Hello from 109" --lang en --slow
   python3 mqtt_speak_sender.py --url https://host/song.mp3        # play audio/video link
+  python3 mqtt_speak_sender.py --url http://nas.local/bell.mp3 --title Bell --repeat 2
   python3 mqtt_speak_sender.py --stop                             # stop playback, clear queue
   python3 mqtt_speak_sender.py --demo                             # send a few demo messages
   python3 mqtt_speak_sender.py -i                                 # interactive: type lines to speak
@@ -53,6 +54,9 @@ def parse_args():
     p.add_argument("--insecure", action="store_true", default=env_bool("MQTT_INSECURE"))
     p.add_argument("-l", "--lang", help="language code, e.g. th, en, ja (default: appmsn setting)")
     p.add_argument("--slow", action="store_true", help="speak slowly")
+    p.add_argument("-r", "--repeat", type=int, choices=range(1, 6), metavar="1-5",
+                   help="how many times appmsn plays it (text or --url)")
+    p.add_argument("--title", help="name shown in appmsn History for a --url link")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--url", help="audio/video link for appmsn to play")
     g.add_argument("--stop", action="store_true", help="stop playback and clear the queue")
@@ -107,6 +111,17 @@ def tts(a, text):
         msg["lang"] = a.lang
     if a.slow:
         msg["slow"] = True
+    if a.repeat:
+        msg["repeat"] = a.repeat
+    return msg
+
+
+def link(a):
+    msg = {"url": a.url}
+    if a.title:
+        msg["title"] = a.title
+    if a.repeat:
+        msg["repeat"] = a.repeat
     return msg
 
 
@@ -118,7 +133,7 @@ def main():
         if a.stop:
             ok = publish(c, a, {"type": "stop"})
         elif a.url:
-            ok = publish(c, a, {"url": a.url})
+            ok = publish(c, a, link(a))
         elif a.demo:
             for m in DEMO:
                 ok &= publish(c, a, m)

@@ -8,11 +8,18 @@ Payload formats accepted on the subscribed topic:
                         such as th-TH-NiwatNeural; default = voice chosen in Settings
                         speed (optional): 50-200 = % of normal; default = Settings speed
                         repeat (optional): 1-5 = times the server plays it
-  JSON link             {"url": "https://host/clip.mp4", "type": "video", "title": "Clip"}
+  JSON link             {"url": "https://host/song.mp3", "title": "Song", "repeat": 2}
+                        audio links are downloaded first (checked, kept for replay);
+                        type audio | video is guessed from the extension when omitted
   JSON stop             {"type": "stop"}                    -> stop playback, clear queue
-"type" may also be sent as "mode"; values: tts | audio | video | stop.
+"type" may also be sent as "mode"; values: tts | audio | video | link | stop.
+
+Messages are handled one at a time on a worker thread, in the order they arrive, so a slow
+download or speech service never blocks the MQTT connection. "stop" is handled at once and
+also drops messages still waiting.
 """
 import json
+import queue
 import ssl
 import threading
 import uuid
@@ -56,7 +63,7 @@ def parse_payload(raw: bytes) -> dict:
             data = None  # treat as plain text
     if data is None:
         if is_link(text):
-            return {"kind": guess_kind(text), "url": text, "title": text}
+            return {"kind": guess_kind(text), "url": text, "title": text, "repeat": None}
         return {"kind": "tts", "text": text, "lang": None, "slow": None}
     if not isinstance(data, dict):
         raise PayloadError("JSON payload must be an object")
@@ -65,12 +72,13 @@ def parse_payload(raw: bytes) -> dict:
     url = (data.get("url") or data.get("link") or "").strip()
     if kind == "stop":
         return {"kind": "stop"}
-    if url or kind in ("audio", "video"):
+    if url or kind in ("audio", "video", "link", "url", "media"):
         if not url or not is_link(url):
             raise PayloadError("'url' must be an http(s) link")
         if kind not in ("audio", "video"):
             kind = guess_kind(url)
-        return {"kind": kind, "url": url, "title": str(data.get("title") or data.get("text") or url)}
+        return {"kind": kind, "url": url, "title": str(data.get("title") or data.get("text") or url),
+                "repeat": data.get("repeat")}
     if kind not in ("", "tts", "text"):
         raise PayloadError(f"Unknown type '{kind}'")
     slow = data.get("slow")
@@ -93,7 +101,9 @@ class MqttSubscriber:
         self._topic = ""
         self._qos = 1
         self.status = {"state": "off", "detail": "MQTT is turned off", "since": None,
-                       "last_message": None, "last_error": None, "received": 0}
+                       "last_message": None, "last_error": None, "received": 0, "pending": 0}
+        self._jobs: "queue.Queue[tuple[str, str, dict]]" = queue.Queue()
+        threading.Thread(target=self._worker, daemon=True, name="mqtt-worker").start()
 
     def _set(self, state, detail):
         self.status.update(state=state, detail=detail,
@@ -164,11 +174,42 @@ class MqttSubscriber:
             self._set("connecting", f"Disconnected ({reason_code}); retrying…")
 
     def _on_message(self, _client, _userdata, msg):
+        """Runs on paho's network thread: only parse and queue, so the connection stays alive."""
         self.status["received"] += 1
         now = datetime.now().isoformat(timespec="seconds")
         try:
-            summary = self._on_payload(parse_payload(msg.payload))
-            self.status["last_message"] = f"{now} [{msg.topic}] {summary}"
-        except Exception as exc:  # bad payload, TTS failure, etc. Never kill the loop.
-            self.status["last_error"] = f"{now} [{msg.topic}] {exc}"
-            self._log.warning("MQTT message on %s rejected: %s", msg.topic, exc)
+            p = parse_payload(msg.payload)
+        except PayloadError as exc:
+            self._record_error(now, msg.topic, exc)
+            return
+        if p["kind"] == "stop":                 # act at once and drop what is still waiting
+            while True:
+                try:
+                    self._jobs.get_nowait()
+                    self._jobs.task_done()
+                except queue.Empty:
+                    break
+            self._run(now, msg.topic, p)
+        else:
+            self._jobs.put((now, msg.topic, p))
+        self.status["pending"] = self._jobs.qsize()
+
+    def _worker(self):
+        while True:
+            now, topic, p = self._jobs.get()
+            try:
+                self._run(now, topic, p)
+            finally:
+                self.status["pending"] = self._jobs.qsize()
+                self._jobs.task_done()
+
+    def _run(self, now, topic, p):
+        try:
+            summary = self._on_payload(p)
+            self.status["last_message"] = f"{now} [{topic}] {summary}"
+        except Exception as exc:  # TTS failure, bad link, etc. Never kill the worker.
+            self._record_error(now, topic, exc)
+
+    def _record_error(self, now, topic, exc):
+        self.status["last_error"] = f"{now} [{topic}] {exc}"
+        self._log.warning("MQTT message on %s rejected: %s", topic, exc)

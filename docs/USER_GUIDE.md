@@ -110,17 +110,24 @@ Optional fields: `lang`, `voice` (`male` / `female` / voice id), `speed` (50–2
 
 Play an MP3 link instead of speaking text:
 ```bash
-curl -X POST http://appmsn.local/api/speak \
+curl -X POST http://appmsn.local/api/play \
   -H 'X-API-Key: <your-key>' -H 'Content-Type: application/json' \
   -d '{"url": "https://example.com/song.mp3", "title": "Song", "repeat": 1}'
 ```
-The **API Keys** page lists all fields and examples.
+Optional: `title` (name in History), `repeat` (1–5), `type` (`audio` / `video`). The reply's
+`played_on_server` is `false` when the speaker is off or in quiet hours. Sending `url` to `/api/speak`
+also works. The **API Keys** page lists all fields and examples.
 
 ### MQTT
 Turn on **Settings → MQTT subscriber** and enter the broker, port, login and topic. Then publish:
 - plain text, e.g. `สวัสดีครับ`, to speak it
 - `{"text": "Hello", "lang": "en", "repeat": 2}`
-- an mp3/mp4 link, which is played (video goes full screen on the Pi)
+- an mp3/mp4 link, which is played (video goes full screen on the Pi), e.g. `http://nas.local/bell.mp3`
+- `{"url": "http://nas.local/download/bell.mp3", "title": "Bell", "repeat": 2}`: a link with a name, played twice
+
+Links over MQTT work like **Play from link**: audio is downloaded and checked first. Messages are handled
+one at a time in the order they arrive; a problem (for example a link behind a login) shows as
+**last error** in Settings → MQTT subscriber.
 - `{"type": "stop"}`, which stops playback
 
 ## Troubleshooting

@@ -360,7 +360,7 @@ PASSWORD_MIN = 6
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 
 # Who may open what. Everything not listed needs a logged-in user (role "user" or "admin").
-PUBLIC_ENDPOINTS = {"static", "login", "setup", "set_lang", "api_health", "api_speak"}
+PUBLIC_ENDPOINTS = {"static", "login", "setup", "set_lang", "api_health", "api_speak", "api_play"}  # api_*: API key
 ADMIN_ENDPOINTS = {
     "keys", "settings_page", "test_sound", "preview_voice", "test_chime", "mqtt_status",
     "phrase_delete", "schedule_toggle", "schedule_run", "schedule_delete", "delete",
@@ -995,7 +995,7 @@ def create_link(url, kind=None, title=None, source="mqtt", repeat=1):
 
 
 def handle_mqtt_payload(p):
-    """Called on the MQTT thread with a parsed payload. Returns a short summary for the status."""
+    """Called on the MQTT worker thread with a parsed payload. Returns a short summary for the status."""
     with app.app_context():
         if p["kind"] == "stop":
             stop_playback()
@@ -1004,9 +1004,13 @@ def handle_mqtt_payload(p):
             row = create_speech(p["text"], p["lang"], p["slow"], source="mqtt",
                                 voice=p.get("voice"), speed=parse_speed(p.get("speed")),
                                 repeat=parse_repeat(p.get("repeat")))
-        else:
-            row, _queued = create_link(p["url"], p["kind"], p["title"])
-        return f"{row['kind']} #{row['id']}: {row['text'][:60]}"
+            return f"{row['kind']} #{row['id']}: {row['text'][:60]}"
+        row, queued = create_link(p["url"], p["kind"], p["title"], source="mqtt",
+                                  repeat=parse_repeat(p.get("repeat")))
+        how = "saved copy" if is_local(row) else "streamed"
+        if not queued:
+            how += ", not played: speaker off or quiet hours"
+        return f"{row['kind']} #{row['id']} ({how}): {row['text'][:60]}"
 
 
 mqtt_client = MqttSubscriber(handle_mqtt_payload, app.logger)
@@ -1645,6 +1649,15 @@ def play_link():
     data = resp.get_json()
     flash(data.get("message") or data.get("error"), "success" if "error" not in data else "error")
     return redirect(url_for("index"))
+
+
+@app.post("/api/play")
+@require_api_key
+def api_play():
+    """For other programs: play an mp3 (or other audio/video) link. Header X-API-Key: <key>.
+    Body: {"url": "https://host/song.mp3", "title": "Song", "type": "audio" | "video", "repeat": 1-5}"""
+    data = request.get_json(silent=True) or request.form
+    return _link_json("api", data)
 
 
 @app.post("/api/speak")
