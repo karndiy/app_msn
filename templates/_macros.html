@@ -30,12 +30,14 @@
 {%- endmacro %}
 
 {% macro speech_row(s, next_url) -%}
-<li class="row-item" data-id="{{ s.id }}" data-kind="{{ s.kind }}" data-audio="{{ media_url(s) }}">
+<li class="row-item{{ ' alert-' ~ s.level if s.category == 'noti' }}" data-id="{{ s.id }}" data-kind="{{ s.kind }}" data-audio="{{ media_url(s) }}">
   <button class="play" type="button" title="{{ _('Play') }}" aria-label="{{ _('Play') }}">{{ icon('play') }}</button>
   <div class="row-body">
     <p class="row-text">{{ s.text }}</p>
     <div class="row-meta">
       <span class="tag {{ s.source }}">{{ _(sources.get(s.source, s.source)) }}</span>
+      {% if s.category == 'noti' %}<span class="tag noti lvl-{{ s.level }}">{{ _('Alert') }} · {{ _(level_labels.get(s.level, s.level)) }}</span>
+      {% elif s.category == 'sms' %}<span class="tag sms">SMS{{ ' · ' ~ s.sender if s.sender }}</span>{% endif %}
       <span>{{ kind_label(s) }}{% if s.slow %} · {{ _('slow') }}{% endif %}</span>
       <span>{{ s.created_at.replace('T', ' ') }}</span>
     </div>

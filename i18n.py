@@ -496,6 +496,64 @@ TH = {
     "Sending {url} to /api/speak also works.": "ส่ง {url} ไปที่ /api/speak ก็ใช้ได้เช่นกัน",
     "Play audio 2 times": "เล่นเสียง 2 ครั้ง",
     "play an MP3 link 2 times": "เล่นลิงก์ MP3 2 ครั้ง",
+
+    # ---- standard message (text / link / noti / sms) ----
+    "Standard message (MQTT and API)": "ข้อความมาตรฐาน (MQTT และ API)",
+    "One format for every system: publish it on the MQTT topic, or POST it to {path} with an API key. Pick a type, fill in the fields and copy the result.":
+        "รูปแบบเดียวสำหรับทุกระบบ: ส่งไปที่ Topic ของ MQTT หรือ POST ไปที่ {path} พร้อม API Key เลือกประเภท กรอกข้อมูล แล้วคัดลอกผลลัพธ์",
+    "Message type": "ประเภทข้อความ",
+    "Text": "ข้อความ",
+    "Link": "ลิงก์",
+    "Alert": "แจ้งเตือน",
+    "SMS": "SMS",
+    "Info": "ทั่วไป",
+    "Warning": "คำเตือน",
+    "Critical": "ด่วนมาก",
+    "Alarm": "สัญญาณเตือนภัย",
+    "Alert: {text}": "แจ้งเตือน: {text}",
+    "Type": "ประเภท",
+    "What happens": "สิ่งที่เกิดขึ้น",
+    "HTTP API": "HTTP API",
+    "Copy": "คัดลอก",
+    "Copied": "คัดลอกแล้ว",
+    "Select and copy": "เลือกแล้วคัดลอกเอง",
+    "Title": "หัวข้อ",
+    "Phone number": "เบอร์โทรศัพท์",
+    "Sender name": "ชื่อผู้ส่ง",
+    "Speaks the text on the Pi.": "พูดข้อความที่ Pi",
+    "Downloads the MP3 (or plays the video / radio link) on the Pi.": "ดาวน์โหลด MP3 แล้วเล่นที่ Pi (หรือเล่นวิดีโอ / วิทยุจากลิงก์)",
+    "Alert sound, then the title and text are spoken; highlighted in History and shown as a pop-up in open browsers. critical also plays during quiet hours.":
+        "เล่นเสียงแจ้งเตือน แล้วพูดหัวข้อและข้อความ แสดงเด่นในประวัติ และขึ้นป๊อปอัปในเบราว์เซอร์ที่เปิดอยู่ ระดับ critical จะเล่นแม้อยู่ในช่วงเวลางดเสียง",
+    'Reads an incoming SMS aloud: "SMS from <name or number>: <text>". The sender is kept in History.':
+        'อ่าน SMS ที่เข้ามาออกเสียง: "ข้อความ SMS จาก <ชื่อหรือเบอร์>: <ข้อความ>" และเก็บผู้ส่งไว้ในประวัติ',
+    "Stops playback at once and clears the queue.": "หยุดเล่นทันทีและล้างคิว",
+    '* required. Missing fields use the Settings defaults. Older payloads still work: plain text, a plain link, and JSON without "type".':
+        '* จำเป็นต้องใส่ ช่องที่ไม่ใส่จะใช้ค่าจากการตั้งค่า รูปแบบเดิมยังใช้ได้: ข้อความธรรมดา ลิงก์ธรรมดา และ JSON ที่ไม่มี "type"',
+    "Stopped playback and cleared the queue.": "หยุดเล่นและล้างคิวแล้ว",
+    "Unknown sound. Use one of: {names}": "ไม่รู้จักเสียงนี้ ใช้ได้: {names}",
+    # words the Pi says (Thai messages)
+    "Urgent alert": "แจ้งเตือนด่วน",
+    "SMS from {who}": "ข้อความ SMS จาก {who}",
+    "New SMS": "มีข้อความ SMS ใหม่",
+    # field notes
+    "message to speak": "ข้อความที่จะพูด",
+    "alert message": "ข้อความแจ้งเตือน",
+    "SMS text": "ข้อความ SMS",
+    "e.g. the system name": "เช่น ชื่อระบบ",
+    "name in History": "ชื่อที่แสดงในประวัติ",
+    "phone number": "เบอร์โทรศัพท์",
+    "sender name": "ชื่อผู้ส่ง",
+    "http(s) link to an MP3 (or video)": "ลิงก์ http(s) ของไฟล์ MP3 (หรือวิดีโอ)",
+    "th, en, ja…": "th, en, ja…",
+    "th, en…": "th, en…",
+    "male | female | voice id": "male | female | รหัสเสียง",
+    "male | female": "male | female",
+    "50–200 %": "50–200 %",
+    "true | false": "true | false",
+    "1–5": "1–5",
+    "link | audio | video": "link | audio | video",
+    "info | warning | critical": "info | warning | critical",
+    "dingdong | bell | beep | alarm | none": "dingdong | bell | beep | alarm | none",
 }
 
 # Strings the browser script needs (static/app.js and page scripts use t()).
@@ -507,6 +565,7 @@ JS_KEYS = [
     "The browser blocked sound. Click Auto-play in the toolbar once to allow it.",
     "New message: {text}", "Generating…", "Failed", "Done", "Could not reach the server.",
     "Speaking: {text}", "playing", "Could not play the sample.", "Could not play the chime.",
+    "Alert", "Info", "Warning", "Critical", "Alert: {text}",
 ]
 
 

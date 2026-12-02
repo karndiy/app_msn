@@ -263,6 +263,12 @@ select { padding-right: 24px; }
 .mqtt-status { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); word-break: break-word; }
 .tag.ok { background: rgba(52,199,89,.15); color: var(--green); }
 .tag.off { background: var(--fill-2); color: var(--text-3); }
+.tag.noti { background: rgba(255,149,0,.15); color: var(--orange); font-weight: 500; }
+.tag.noti.lvl-info { background: var(--accent-soft); color: var(--accent); }
+.tag.noti.lvl-critical { background: rgba(255,59,48,.15); color: var(--red); }
+.tag.sms { background: rgba(52,199,89,.15); color: var(--green); }
+.row-item.alert-warning { box-shadow: inset 3px 0 0 var(--orange); }
+.row-item.alert-critical { box-shadow: inset 3px 0 0 var(--red); background: rgba(255,59,48,.05); }
 .row-actions { display: flex; gap: 4px; align-items: center; opacity: .55; transition: opacity .15s; }
 .row-item:hover .row-actions, .row-item:focus-within .row-actions { opacity: 1; }
 .row-actions form { margin: 0; }
@@ -396,6 +402,12 @@ code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; background: var(--f
 .inline-form { display: inline-flex; gap: 6px; align-items: center; margin: 0; }
 .sm-input { width: 130px; }
 .hint { font-size: 12px; margin: 8px 2px 0; }
+/* standard message builder (API Keys) */
+.pb-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; margin: 14px 0; }
+.pb-field { display: grid; gap: 4px; font-size: 12px; }
+.pb-field input, .pb-field select { width: 100%; }
+.pb-out pre.code { margin: 0 0 12px; white-space: pre-wrap; word-break: break-all; }
+.pb-head { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 6px; font-size: 12px; }
 #linkForm input[type=url] { width: 100%; height: 32px; }
 .stack .grow { flex: 1; min-width: 140px; }
 .stack small { font-size: 11px; }

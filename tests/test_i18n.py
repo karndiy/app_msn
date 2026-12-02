@@ -27,6 +27,14 @@ def used_strings():
     found |= set(appmod.LANGUAGES.values()) | set(appmod.THEMES.values()) | set(appmod.SOURCES.values())
     found |= set(appmod.CHIMES.values()) | {lbl for _v, lbl in appmod.SPEED_LEVELS} | set(appmod.WEEKDAYS)
     found |= set(appmod.ROLES.values())
+    found |= set(appmod.CATEGORIES.values()) | set(appmod.LEVEL_LABELS.values())
+    found |= {note for fields in appmod.MESSAGE_FIELDS.values() for _f, _r, note in fields}
+    found |= {"Text", "Link", "Alert", "SMS", "Stop", "Speaks the text on the Pi.",
+              "Downloads the MP3 (or plays the video / radio link) on the Pi.",
+              "Alert sound, then the title and text are spoken; highlighted in History and shown as a pop-up in open browsers. critical also plays during quiet hours.",
+              'Reads an incoming SMS aloud: "SMS from <name or number>: <text>". The sender is kept in History.',
+              "Stops playback at once and clears the queue.",
+              "Urgent alert", "Warning", "SMS from {who}", "New SMS"}
     found |= {"Women", "Men", "Man", "Woman", "Audio link", "Video link", "All"}
     return found
 

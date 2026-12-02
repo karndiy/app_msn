@@ -95,6 +95,26 @@ Search all messages, filter by language and by source: Web, API, MQTT, Schedule,
 Press **Save** at the bottom to apply.
 
 ## Sending from other programs
+### Standard message format (MQTT and API)
+Every system can send the same JSON, either on the MQTT topic or with `POST /api/message` (API key).
+The **API Keys** page has a builder: pick a type, fill in the fields, and copy the ready JSON, `curl`
+and `mosquitto_pub` commands.
+
+| Type | Example | What happens |
+|---|---|---|
+| `text` | `{"type": "text", "text": "สวัสดีครับ", "lang": "th"}` | Speaks the text. |
+| `link` | `{"type": "link", "url": "http://nas.local/bell.mp3", "title": "Bell"}` | Downloads and plays the MP3 (video / radio play from the link). |
+| `noti` | `{"type": "noti", "text": "Server is down", "title": "NAS", "level": "critical"}` | Alert sound, then "Urgent alert. NAS: Server is down"; highlighted in History, pop-up in open browsers. |
+| `sms` | `{"type": "sms", "text": "ถึงแล้วครับ", "from": "0812345678", "name": "สมชาย"}` | Reads "SMS from สมชาย: ถึงแล้วครับ" (a number is read digit by digit). |
+| `stop` | `{"type": "stop"}` | Stops playback and clears the queue. |
+
+- All types (except `stop`) take `repeat` (1–5). Text, alerts and SMS also take `lang`, `voice`, `speed`.
+- **Alert levels:** `info` (Ding-dong), `warning` (Bell, says "Warning"), `critical` (Alarm, says
+  "Urgent alert", and **plays even in quiet hours**). Choose another sound with `"sound"`:
+  `dingdong`, `bell`, `beep`, `alarm` or `none`.
+- History has **Alert** and **SMS** filters. Old payloads (plain text, a plain link, JSON without
+  `type`) still work, and so do `/api/speak` and `/api/play`.
+
 ### HTTP API (needs an API key)
 Create a key on the Pi:
 ```bash
