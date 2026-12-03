@@ -15,6 +15,8 @@ Examples:
   python3 mqtt_speak_sender.py --stop                             # stop playback, clear queue
   python3 mqtt_speak_sender.py --demo                             # send a few demo messages
   python3 mqtt_speak_sender.py -i                                 # interactive: type lines to speak
+  python3 mqtt_speak_sender.py "ทดสอบ" --reply                     # wait for appmsn's reply and print it
+  python3 mqtt_speak_sender.py --watch                            # print replies and online status
 
 Connection settings (flags override env vars):
   MQTT_HOST (172.22.1.109)  MQTT_PORT (1883)  MQTT_USER  MQTT_PASSWORD  MQTT_TOPIC (appmsn/speak)
@@ -69,11 +71,14 @@ def parse_args():
     g.add_argument("--stop", action="store_true", help="stop playback and clear the queue")
     g.add_argument("--demo", action="store_true", help="send a few demo messages")
     g.add_argument("-i", "--interactive", action="store_true", help="type lines to speak")
+    g.add_argument("--watch", action="store_true", help="print appmsn's replies and online status (Ctrl+C stops)")
+    p.add_argument("--reply", action="store_true",
+                   help="ask appmsn for a reply (on <topic>/reply) and wait up to 30 s for it")
     a = p.parse_args()
     if a.port is None:
         a.port = int(os.environ.get("MQTT_PORT", 8883 if a.tls else 1883))
-    if not (a.text or a.url or a.stop or a.demo or a.interactive):
-        p.error("give text to speak, or --url / --stop / --demo / -i")
+    if not (a.text or a.url or a.stop or a.demo or a.interactive or a.watch):
+        p.error("give text to speak, or --url / --stop / --demo / -i / --watch")
     return a
 
 
@@ -103,12 +108,44 @@ def connect(a):
     return c
 
 
+REPLIES = {}
+
+
+def listen(c, a):
+    """Subscribe to <topic>/reply and <topic>/status; print what arrives."""
+    base = a.topic[:-2] if a.topic.endswith("/#") else a.topic
+
+    def on_message(_c, _u, msg):
+        text = msg.payload.decode("utf-8", "replace")
+        print(f"<- {msg.topic}: {text}")
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return
+        if isinstance(data, dict) and data.get("id"):
+            REPLIES[data["id"]] = data
+    c.on_message = on_message
+    c.subscribe([(f"{base}/reply", 1), (f"{base}/status", 1)])
+    time.sleep(0.5)
+
+
 def publish(c, a, payload):
+    if a.reply:
+        payload = {**payload, "id": uuid.uuid4().hex[:8], "reply": True}
     body = json.dumps(payload, ensure_ascii=False)
     info = c.publish(a.topic, body.encode("utf-8"), qos=a.qos)
     info.wait_for_publish(timeout=10)
     ok = info.is_published() and info.rc == mqtt.MQTT_ERR_SUCCESS
     print(f"{'sent' if ok else 'FAILED'}: {body}")
+    if ok and a.reply:
+        deadline = time.time() + 30
+        while payload["id"] not in REPLIES and time.time() < deadline:
+            time.sleep(0.1)
+        r = REPLIES.get(payload["id"])
+        if r is None:
+            print("no reply within 30 s (is appmsn connected? see <topic>/status)")
+            return False
+        return bool(r.get("ok"))
     return ok
 
 
@@ -148,8 +185,14 @@ def main():
     a = parse_args()
     c = connect(a)
     ok = True
+    if a.reply or a.watch:
+        listen(c, a)
     try:
-        if a.stop:
+        if a.watch:
+            print("Watching replies and status (Ctrl+C stops) …")
+            while True:
+                time.sleep(1)
+        elif a.stop:
             ok = publish(c, a, {"type": "stop"})
         elif a.url:
             ok = publish(c, a, link(a))

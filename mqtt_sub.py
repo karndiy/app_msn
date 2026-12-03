@@ -1,11 +1,27 @@
 """MQTT / MQTTS subscriber: turns incoming messages into speech or media playback.
 
-Payloads accepted on the subscribed topic:
+Topics (with the topic set in Settings, e.g. appmsn/speak):
+  appmsn/speak                    any payload below
+  appmsn/speak/text | link | noti | sms | stop
+                                  the type comes from the topic, so a plain payload is enough:
+                                  "Server down" on appmsn/speak/noti is an alert
+  appmsn/speak/reply              the app publishes replies here (see below)
+  appmsn/speak/status             the app publishes {"online": true|false} here (retained)
+
+Payloads:
   plain text            สวัสดี                              -> speak it (default language)
   plain link            https://host/song.mp3               -> play it (audio/video by extension)
   JSON                  the standard message format, the same as POST /api/message:
                         {"type": "text" | "link" | "noti" | "sms" | "stop", ...}
                         see messages.py (and the API Keys page) for the fields of each type
+
+Replies: add "id" (your reference, returned unchanged) and "reply": true to a JSON payload, and the
+app publishes the result to <topic>/reply; or give "reply_to": "your/topic". With "Reply to every
+message" on in Settings, every message gets a reply. A reply looks like
+  {"id": "abc", "ok": true, "status": "queued", "type": "noti", "message_id": 42, "error": null,
+   "topic": "appmsn/speak/noti", "time": "2026-12-03T14:00:00", "client": "appmsn-1a2b3c4d"}
+status: queued (will play on the speaker), saved (in History, not played: speaker off or quiet
+hours), stopped (type stop), error (see "error").
 
 Messages are handled one at a time on a worker thread, in the order they arrive, so a slow
 download or speech service never blocks the MQTT connection. "stop" is handled at once and
@@ -26,9 +42,56 @@ from paho.mqtt.enums import CallbackAPIVersion
 from messages import PayloadError, guess_kind, is_link, normalize  # noqa: F401 (re-exported)
 
 
-def parse_payload(raw: bytes) -> dict:
+TYPE_TOPICS = ("text", "link", "noti", "sms", "stop")    # <topic>/<type>
+REPLY_SUFFIX, STATUS_SUFFIX = "reply", "status"         # published by the app, never processed
+MAX_ID = 100
+KIND_TYPES = {"tts": "text", "audio": "link", "video": "link"}   # internal kind -> standard type
+
+
+def base_topic(topic):
+    """The subscribed topic without a trailing /#, or None if it still has wildcards
+    (then there are no type, reply or status subtopics)."""
+    t = topic[:-2] if topic.endswith("/#") else topic
+    return None if ("+" in t or "#" in t or not t) else t
+
+
+def topic_type(topic, base):
+    """'appmsn/speak/noti' -> 'noti'; the base topic itself -> None. Raises PayloadError for
+    other subtopics."""
+    if base is None or topic == base:
+        return None
+    sub = topic[len(base) + 1:] if topic.startswith(base + "/") else ""
+    if sub in TYPE_TOPICS:
+        return sub
+    raise PayloadError(f"Unknown topic '{topic}'. Use {base} or {base}/" + " | ".join(TYPE_TOPICS))
+
+
+def reply_target(data, base, reply_all=False):
+    """Where to publish the reply for a JSON payload (dict) or None. "reply_to" may not be one of
+    the topics the app listens on (that would loop)."""
+    data = data if isinstance(data, dict) else {}
+    to = data.get("reply_to")
+    if isinstance(to, str) and to.strip():
+        to = to.strip()
+        mine = base is not None and (to == base or (to.startswith(base + "/") and to != f"{base}/{REPLY_SUFFIX}"))
+        if "+" in to or "#" in to or len(to) > 200 or mine:
+            return None
+        return to
+    if (data.get("reply") is True or reply_all) and base is not None:
+        return f"{base}/{REPLY_SUFFIX}"
+    return None
+
+
+def parse_payload(raw: bytes, default_type=None) -> dict:
     """Bytes from MQTT -> a message in the standard shape (see messages.py). Raises PayloadError.
-    Plain text is spoken; a plain http(s) link is played; JSON uses the standard format."""
+    Plain text is spoken; a plain http(s) link is played; JSON uses the standard format.
+    default_type (from the topic, e.g. "noti") is used when the payload does not say its type."""
+    return parse_message(raw, default_type)[0]
+
+
+def parse_message(raw: bytes, default_type=None):
+    """Like parse_payload, but returns (message, the JSON object or None) so the caller can read
+    "id" / "reply" / "reply_to". On PayloadError, exc.data holds the JSON object if there was one."""
     try:
         text = raw.decode("utf-8").strip()
     except UnicodeDecodeError as exc:
@@ -41,9 +104,19 @@ def parse_payload(raw: bytes) -> dict:
             data = json.loads(text)
         except json.JSONDecodeError:
             data = None  # treat as plain text
+    obj = data if isinstance(data, dict) else None
     if data is None:
-        data = {"url": text} if is_link(text) else {"text": text}
-    return normalize(data)
+        if default_type == "link" or (default_type is None and is_link(text)):
+            data = {"url": text}
+        else:
+            data = {"text": text}
+    if default_type and isinstance(data, dict) and not (data.get("type") or data.get("mode")):
+        data = {**data, "type": default_type}
+    try:
+        return normalize(data), obj
+    except PayloadError as exc:
+        exc.data = obj
+        raise
 
 
 # Defaults for the "Advanced" MQTT settings (same names and units as MQTTX)
@@ -96,7 +169,11 @@ class MqttSubscriber:
         self._gen = 0                  # bumped on every reconfigure/stop; old threads see it and quit
         self._wake = threading.Event()
         self._topic = ""
+        self._base = None              # topic without wildcards: <base>/<type>, /reply, /status
         self._qos = 1
+        self._reply_all = False
+        self._status_on = True
+        self._client_id = ""
         self._refused = None           # CONNACK failure reason from the last attempt
         self._drop = None              # disconnect reason of the last connection
         self.status = {"state": "off", "detail": "MQTT is turned off", "since": None,
@@ -121,11 +198,16 @@ class MqttSubscriber:
                 self._set("error", "Broker host and topic are required")
                 return
             self._topic, self._qos = s["mqtt_topic"], max(0, min(2, s["mqtt_qos"]))
+            self._base = base_topic(self._topic)
+            self._reply_all = s.get("mqtt_reply_all", False)
+            self._status_on = s.get("mqtt_status", True) and self._base is not None
             self._period = max(0.05, s.get("mqtt_reconnect_period", RECONNECT_PERIOD_MS) / 1000)
             self._auto = s.get("mqtt_auto_reconnect", True)
             self._keepalive = s.get("mqtt_keepalive", KEEPALIVE)
-            c = mqtt.Client(CallbackAPIVersion.VERSION2, reconnect_on_failure=False,
-                            client_id=s["mqtt_client_id"] or f"appmsn-{uuid.uuid4().hex[:8]}")
+            self._client_id = s["mqtt_client_id"] or f"appmsn-{uuid.uuid4().hex[:8]}"
+            c = mqtt.Client(CallbackAPIVersion.VERSION2, reconnect_on_failure=False, client_id=self._client_id)
+            if self._status_on:            # the broker publishes this if the Pi drops off the network
+                c.will_set(self.status_topic, self._status_json(False), qos=1, retain=True)
             if s["mqtt_username"]:
                 c.username_pw_set(s["mqtt_username"], s["mqtt_password"] or None)
             if s["mqtt_tls"]:
@@ -148,6 +230,21 @@ class MqttSubscriber:
             threading.Thread(target=self._keep_connected, name="mqtt-conn", daemon=True,
                              args=(c, s["mqtt_host"], s["mqtt_port"], url, self._gen, self._wake)).start()
 
+    @property
+    def status_topic(self):
+        return f"{self._base}/{STATUS_SUFFIX}" if self._base else None
+
+    def _status_json(self, online):
+        return json.dumps({"online": online, "client": self._client_id,
+                           "time": datetime.now().isoformat(timespec="seconds")})
+
+    def topics(self):
+        """What the app listens on and publishes to, for the Settings / API Keys pages."""
+        b = self._base
+        return {"listen": [self._topic] + ([f"{b}/{t}" for t in TYPE_TOPICS] if b else []),
+                "reply": f"{b}/{REPLY_SUFFIX}" if b else None,
+                "status": self.status_topic if self._status_on else None}
+
     def reconnect_now(self):
         """Skip the wait before the next attempt (the Reconnect button in Settings)."""
         self._wake.set()
@@ -161,6 +258,8 @@ class MqttSubscriber:
         self._wake.set()                   # wake the old connection thread so it can quit
         if self._client is not None:
             try:
+                if self._status_on and self._client.is_connected():   # a clean stop: say so
+                    self._client.publish(self.status_topic, self._status_json(False), qos=1, retain=True)
                 self._client.disconnect()  # makes loop_forever() return
             except Exception:
                 pass
@@ -214,7 +313,12 @@ class MqttSubscriber:
         if reason_code.is_failure:
             self._refused = f"Broker refused the login: {reason_code} (check username and password)"
             return
-        client.subscribe(self._topic, qos=self._qos)
+        subs = [(self._topic, self._qos)]
+        if self._base:
+            subs.append((f"{self._base}/+", self._qos))     # <base>/<type> (and our own reply/status, ignored)
+        client.subscribe(subs)
+        if self._status_on:
+            client.publish(self.status_topic, self._status_json(True), qos=1, retain=True)
         self.status["last_connected"] = datetime.now().isoformat(timespec="seconds")
         self._set("connected", f"Subscribed to '{self._topic}' (QoS {self._qos})")
         self._log.info("MQTT connected, subscribed to %s", self._topic)
@@ -227,13 +331,20 @@ class MqttSubscriber:
 
     def _on_message(self, _client, _userdata, msg):
         """Runs on paho's network thread: only parse and queue, so the connection stays alive."""
+        if self._base and msg.topic in (f"{self._base}/{REPLY_SUFFIX}", f"{self._base}/{STATUS_SUFFIX}"):
+            return                                   # what the app (or another app-msn) published
         self.status["received"] += 1
         now = datetime.now().isoformat(timespec="seconds")
         try:
-            p = parse_payload(msg.payload)
+            p, obj = parse_message(msg.payload, topic_type(msg.topic, self._base))
         except PayloadError as exc:
             self._record_error(now, msg.topic, exc)
+            data = getattr(exc, "data", None)
+            self._reply(reply_target(data, self._base, self._reply_all), data, msg.topic,
+                        {"status": "error", "error": str(exc)})
             return
+        p["_reply"] = {"to": reply_target(obj, self._base, self._reply_all),
+                       "id": (obj or {}).get("id"), "topic": msg.topic}
         if p["kind"] == "stop":                 # act at once and drop what is still waiting
             while True:
                 try:
@@ -260,10 +371,33 @@ class MqttSubscriber:
             if p["kind"] == "_event":
                 self._on_event(p["event"], p["detail"])
                 return
-            summary = self._on_payload(p)
-            self.status["last_message"] = f"{now} [{topic}] {summary}"
+            result = self._on_payload(p)
+            if not isinstance(result, dict):
+                result = {"summary": str(result)}
+            self.status["last_message"] = f"{now} [{topic}] {result.get('summary', '')}"
+            r = p.get("_reply") or {}
+            self._reply(r.get("to"), {"id": r.get("id")}, r.get("topic", topic),
+                        {"status": result.get("status", "queued"), "message_id": result.get("message_id"),
+                         "type": p["kind"]})
         except Exception as exc:  # TTS failure, bad link, etc. Never kill the worker.
             self._record_error(now, topic, exc)
+            r = p.get("_reply") or {}
+            self._reply(r.get("to"), {"id": r.get("id")}, r.get("topic", topic),
+                        {"status": "error", "error": str(exc), "type": p.get("kind")})
+
+    def _reply(self, to, data, topic, result):
+        """Publish the outcome of a message to `to` (nothing if None)."""
+        if not to or self._client is None:
+            return
+        mid = (data or {}).get("id")
+        body = {"id": str(mid)[:MAX_ID] if mid is not None else None, "ok": result["status"] != "error",
+                "status": result["status"], "type": KIND_TYPES.get(result.get("type"), result.get("type")), "message_id": result.get("message_id"),
+                "error": result.get("error"), "topic": topic,
+                "time": datetime.now().isoformat(timespec="seconds"), "client": self._client_id}
+        try:
+            self._client.publish(to, json.dumps(body, ensure_ascii=False), qos=self._qos)
+        except Exception as exc:
+            self._log.warning("MQTT reply to %s failed: %s", to, exc)
 
     def _record_error(self, now, topic, exc):
         self.status["last_error"] = f"{now} [{topic}] {exc}"

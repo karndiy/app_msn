@@ -37,7 +37,7 @@ import docs
 import system_tools
 from i18n import UI_LANGS, js_strings, translate
 from messages import FIELDS as MESSAGE_FIELDS, PayloadError, normalize
-from mqtt_sub import MqttSubscriber, guess_kind, is_link
+from mqtt_sub import MqttSubscriber, base_topic, guess_kind, is_link
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("APPMSN_DB", os.path.join(BASE_DIR, "tts.db"))
@@ -137,6 +137,8 @@ DEFAULT_SETTINGS = {
     "mqtt_auto_reconnect": True,
     "mqtt_reconnect_period": 4000,
     "mqtt_alert": True,          # alert (chime + speech + pop-up) when the connection is lost / back
+    "mqtt_reply_all": False,     # reply to every message on <topic>/reply (else only when the payload asks)
+    "mqtt_status": True,         # publish {"online": true|false} on <topic>/status (retained, last will)
     # Chat AI (Claude). The key can also come from the ANTHROPIC_API_KEY environment variable.
     "ai_enabled": False,
     "ai_model": "claude-opus-5-5",
@@ -1112,9 +1114,12 @@ def message_summary(row, queued):
 
 
 def handle_mqtt_payload(p):
-    """Called on the MQTT worker thread with a parsed payload. Returns a short summary for the status."""
+    """Called on the MQTT worker thread with a parsed payload. Returns the outcome for the status
+    line and the MQTT reply: {"summary", "status": queued | saved | stopped, "message_id"}."""
     with app.app_context():
-        return message_summary(*handle_message(p, "mqtt"))
+        row, queued = handle_message(p, "mqtt")
+        return {"summary": message_summary(row, queued), "message_id": row["id"] if row is not None else None,
+                "status": "stopped" if row is None else ("queued" if queued else "saved")}
 
 
 def handle_mqtt_event(event, detail):
@@ -1261,7 +1266,8 @@ def keys():
     rows = get_db().execute("SELECT * FROM api_keys ORDER BY revoked, id DESC").fetchall()
     return render_template("keys.html", page="keys", keys=rows,
                            host_url=request.host_url.rstrip("/"),
-                           gtts_version=GTTS_VERSION, mqtt=get_settings())
+                           gtts_version=GTTS_VERSION, mqtt=get_settings(),
+                           mqtt_base=base_topic(get_settings()["mqtt_topic"]) or "appmsn/speak")
 
 
 def validate_settings_form(f):
@@ -1325,6 +1331,8 @@ def validate_settings_form(f):
     except ValueError:
         mqtt["mqtt_port"], mqtt["mqtt_qos"] = 0, -1
     mqtt["mqtt_alert"] = f.get("mqtt_alert") == "on"
+    mqtt["mqtt_reply_all"] = f.get("mqtt_reply_all") == "on"
+    mqtt["mqtt_status"] = f.get("mqtt_status") == "on"
     mqtt["mqtt_auto_reconnect"] = f.get("mqtt_auto_reconnect") == "on"
     for key, default, lo, hi, msg in (
             ("mqtt_connect_timeout", 10, 1, 300, _("Connect timeout: 1–300 seconds.")),

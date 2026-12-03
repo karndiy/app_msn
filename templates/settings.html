@@ -178,7 +178,7 @@
         <input type="password" name="mqtt_password" value="" autocomplete="new-password">
       </div>
       <div class="form-row">
-        <div class="lbl"><b>{{ _('Topic') }}</b><small>{{ _('Wildcards allowed, e.g. appmsn/#') }}</small></div>
+        <div class="lbl"><b>{{ _('Topic') }}</b><small>{{ _('Also listens on {topic}/text, /link, /noti, /sms and /stop (the type comes from the topic). Wildcards allowed, e.g. appmsn/#', topic=settings.mqtt_topic or 'appmsn/speak') }}</small></div>
         <input type="text" name="mqtt_topic" value="{{ settings.mqtt_topic }}">
       </div>
       <div class="form-row">
@@ -209,6 +209,14 @@
       <div class="form-row">
         <div class="lbl"><b>{{ _('Alert on disconnect') }}</b><small>{{ _('Play an alert when the connection to the broker is lost, and again when it is back') }}</small></div>
         <label class="switch"><input type="checkbox" name="mqtt_alert" {{ 'checked' if settings.mqtt_alert }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Reply to every message') }}</b><small>{{ _('Publish the result of each message on {topic}. Off: only when the payload asks ("reply": true or "reply_to").', topic=(settings.mqtt_topic or 'appmsn/speak') ~ '/reply') }}</small></div>
+        <label class="switch"><input type="checkbox" name="mqtt_reply_all" {{ 'checked' if settings.mqtt_reply_all }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Publish online status') }}</b><small>{{ _('Retained {json} on {topic}; the broker sets it to false when the Pi drops off.', json='{"online": true}', topic=(settings.mqtt_topic or 'appmsn/speak') ~ '/status') }}</small></div>
+        <label class="switch"><input type="checkbox" name="mqtt_status" {{ 'checked' if settings.mqtt_status }}><span></span></label>
       </div>
       <div class="form-row">
         <div class="lbl"><b>{{ _('Stop playback') }}</b><small>{{ _('Stops the sound/video on the server and clears the queue') }}</small></div>
