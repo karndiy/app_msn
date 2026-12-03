@@ -7,3 +7,4 @@ voices/*.onnx
 tts.db-*
 .secret_key
 .pytest_cache/
+certs/

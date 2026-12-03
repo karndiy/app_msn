@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ _('Chat AI') }}{% endblock %}
+{% block heading %}{{ _('Chat AI') }}{% endblock %}
+{% block content %}
+<div class="section chat-wrap">
+  <div class="chat-head">
+    <span class="tag {{ 'ok' if ai_ready else 'off' }}">{{ ((_('Local AI') + ': ') if ai_provider == 'local' else '') + ai_model if ai_ready else _('off') }}</span>
+    <small>{{ _('The AI can speak, send alerts, play links, read History, manage phrases and schedules, and read or change Settings (including MQTT). No access to the Pi itself.') }}</small>
+    <span class="spacer" style="flex:1"></span>
+    <button class="btn sm" type="button" id="chatReset">{{ _('New chat') }}</button>
+  </div>
+
+  {% if not ai_ready %}
+  <div class="panel" style="margin-bottom:12px">
+    {{ _('Chat AI is off. Turn it on and set up Local AI (URL and model) in Settings.') if ai_provider == 'local' else _('Chat AI is off. Turn it on and add a Claude API key in Settings.') }}
+    <a class="btn sm" href="{{ url_for('settings_page') }}#chat-ai">{{ _('Settings') }}</a>
+  </div>
+  {% endif %}
+
+  <div class="panel chat-log" id="chatLog" aria-live="polite">
+    {% if not log %}<p class="chat-empty" id="chatEmpty">{{ _('Ask in Thai or English, e.g. "Announce: meeting at 10, twice", "Why is MQTT in error?", "Set reconnect period to 5000 ms".') }}</p>{% endif %}
+    {% for m in log %}
+      <div class="chat-msg {{ m.role }}">
+        {% for t in m.tools or [] %}
+          <details class="chat-tool {{ 'err' if t.error }}"><summary>{{ '✗' if t.error else '✓' }} {{ t.name }}</summary>
+            <pre>{{ t.input | tojson }}</pre><pre>{{ t.result }}</pre></details>
+        {% endfor %}
+        <div class="chat-text">{{ m.text }}</div>
+      </div>
+    {% endfor %}
+  </div>
+
+  <form class="chat-form" id="chatForm">
+    <textarea id="chatInput" rows="2" maxlength="4000" placeholder="{{ _('Message the AI… (Enter to send, Shift+Enter for a new line)') }}" {{ 'disabled' if not ai_ready }}></textarea>
+    <button class="btn primary" type="submit" id="chatSend" {{ 'disabled' if not ai_ready }}>{{ _('Send') }}</button>
+  </form>
+</div>
+
+<script>
+  const log = document.getElementById('chatLog');
+  const input = document.getElementById('chatInput');
+  const sendBtn = document.getElementById('chatSend');
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const scrollDown = () => { log.scrollTop = log.scrollHeight; };
+
+  function addMessage(m) {
+    document.getElementById('chatEmpty')?.remove();
+    const box = el('div', 'chat-msg ' + m.role);
+    for (const t of m.tools || []) {
+      const d = el('details', 'chat-tool' + (t.error ? ' err' : ''));
+      d.append(el('summary', null, (t.error ? '✗ ' : '✓ ') + t.name),
+               el('pre', null, JSON.stringify(t.input)), el('pre', null, t.result));
+      box.append(d);
+    }
+    box.append(el('div', 'chat-text', m.text));
+    log.append(box); scrollDown();
+    return box;
+  }
+
+  async function send() {
+    const text = input.value.trim();
+    if (!text || sendBtn.disabled) return;
+    addMessage({ role: 'user', text });
+    input.value = ''; sendBtn.disabled = true;
+    const wait = addMessage({ role: 'assistant pending', text: '{{ _('Thinking…') }}' });
+    try {
+      const r = await fetch('{{ url_for('chat_send') }}', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text }),
+      });
+      const d = await r.json();
+      wait.remove();
+      if (d.role) addMessage(d); else Speak.toast(d.error, 'error');
+    } catch {
+      wait.remove(); Speak.toast(t('Could not reach the server.'), 'error');
+    } finally { sendBtn.disabled = false; input.focus(); }
+  }
+
+  document.getElementById('chatForm').addEventListener('submit', (e) => { e.preventDefault(); send(); });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+  document.getElementById('chatReset').addEventListener('click', async () => {
+    if (!confirm('{{ _('Start a new chat? The current conversation is cleared.') }}')) return;
+    await fetch('{{ url_for('chat_reset') }}', { method: 'POST' });
+    location.reload();
+  });
+  scrollDown();
+</script>
+{% endblock %}

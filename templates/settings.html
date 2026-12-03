@@ -137,6 +137,11 @@
             {% if mqtt.last_message %}<span>{{ _('Last:') }} {{ mqtt.last_message }}</span>{% endif %}
             {% if mqtt.last_error %}<span style="color:#ff3b30">{{ _('Last error:') }} {{ mqtt.last_error }}</span>{% endif %}
           </div>
+          <div class="mqtt-status" id="mqttConn">
+            <span data-k="last_connected" {{ 'hidden' if not mqtt.last_connected }}>{{ _('Last connected:') }} <b>{{ mqtt.last_connected or '' }}</b></span>
+            <span data-k="next_retry" {{ 'hidden' if not mqtt.next_retry }}>{{ _('Next retry:') }} <b>{{ mqtt.next_retry or '' }}</b></span>
+          </div>
+          {% if mqtt.state != 'off' %}<button class="btn sm" type="button" id="mqttReconnect" style="margin-top:6px">{{ _('Reconnect now') }}</button>{% endif %}
         </div>
       </div>
       <div class="form-row">
@@ -184,9 +189,88 @@
         <div class="lbl"><b>{{ _('Client ID') }}</b><small>{{ _('Optional. Empty = random.') }}</small></div>
         <input type="text" name="mqtt_client_id" value="{{ settings.mqtt_client_id }}" autocomplete="off">
       </div>
+      <h3 class="sub-title" style="margin:14px 0 4px;font-size:13px;color:var(--text-2)">{{ _('Advanced') }}</h3>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Connect Timeout') }} (s)</b><small>{{ _('Give up on one connection attempt after this') }}</small></div>
+        <input type="number" name="mqtt_connect_timeout" min="1" max="300" value="{{ settings.mqtt_connect_timeout }}" style="width:96px">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Keep Alive') }} (s)</b><small>{{ _('Ping interval; a dead connection is noticed within about 1.5 × this. 0 = off') }}</small></div>
+        <input type="number" name="mqtt_keepalive" min="0" max="65535" value="{{ settings.mqtt_keepalive }}" style="width:96px">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Auto Reconnect') }}</b><small>{{ _('Connect again by itself when the connection fails or drops') }}</small></div>
+        <label class="switch"><input type="checkbox" name="mqtt_auto_reconnect" {{ 'checked' if settings.mqtt_auto_reconnect }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Reconnect Period') }} (ms)</b><small>{{ _('Wait between reconnect attempts. 4000 = 4 seconds') }}</small></div>
+        <input type="number" name="mqtt_reconnect_period" min="100" max="3600000" step="100" value="{{ settings.mqtt_reconnect_period }}" style="width:110px">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Alert on disconnect') }}</b><small>{{ _('Play an alert when the connection to the broker is lost, and again when it is back') }}</small></div>
+        <label class="switch"><input type="checkbox" name="mqtt_alert" {{ 'checked' if settings.mqtt_alert }}><span></span></label>
+      </div>
       <div class="form-row">
         <div class="lbl"><b>{{ _('Stop playback') }}</b><small>{{ _('Stops the sound/video on the server and clears the queue') }}</small></div>
         <button class="btn" type="button" id="stopPlayer">{{ _('Stop') }}</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="section" id="chat-ai">
+    <h2 class="section-title">{{ _('Chat AI') }}</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Enable Chat AI') }}</b><small>{{ _('Admins can chat with an AI that runs the app through its tools (speak, alerts, History, phrases, schedules, Settings, MQTT)') }}</small></div>
+        <label class="switch"><input type="checkbox" name="ai_enabled" {{ 'checked' if settings.ai_enabled }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('AI provider') }}</b><small>{{ _('Claude API (internet, billed per use) or Local AI (a server on your network or company)') }}</small></div>
+        <select name="ai_provider" id="aiProvider">
+          <option value="claude" {{ 'selected' if settings.ai_provider == 'claude' }}>Claude API</option>
+          <option value="local" {{ 'selected' if settings.ai_provider == 'local' }}>{{ _('Local AI (OpenAI-compatible)') }}</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="panel form-group ai-pane" data-provider="claude" style="margin-top:10px">
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Claude API key') }}</b><small>{{ _('Saved. Leave empty to keep it.') if settings.ai_api_key else _('From console.anthropic.com. Not set (the ANTHROPIC_API_KEY environment variable is used if present).') }}
+          {% if settings.ai_api_key %}<label><input type="checkbox" name="ai_api_key_clear"> {{ _('clear') }}</label>{% endif %}</small></div>
+        <input type="password" name="ai_api_key" value="" autocomplete="new-password" placeholder="sk-ant-…">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Model') }}</b><small>{{ _('Default claude-opus-5-5. Smaller and cheaper: claude-sonnet-5-5, claude-haiku-5-5') }}</small></div>
+        <input type="text" name="ai_model" value="{{ settings.ai_model }}" autocomplete="off" style="width:200px">
+      </div>
+    </div>
+
+    <div class="panel form-group ai-pane" data-provider="local" style="margin-top:10px">
+      <p class="muted" style="margin:0 0 6px">{{ _('An OpenAI-compatible server on your network or company, such as Open WebUI, vLLM, LM Studio, or Ollama. The model must support tool calling.') }}</p>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('API base URL') }}</b><small>{{ _('The address that ends before /chat/completions. Open WebUI: https://<server>/api/v1') }}</small></div>
+        <input type="text" name="ai_local_url" id="aiLocalUrl" value="{{ settings.ai_local_url }}" autocomplete="off" style="width:320px" placeholder="https://ai.example.com/api/v1">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('API key') }}</b><small>{% if settings.ai_local_key %}{{ _('Set …{tail}. Type a new one to replace it.', tail=settings.ai_local_key[-4:]) }}
+          <label><input type="checkbox" name="ai_local_key_clear"> {{ _('Remove the saved API key') }}</label><br>{% endif %}
+          {{ _('Open WebUI: Settings → Account → API keys. Leave empty if the server needs no key.') }}</small></div>
+        <input type="password" name="ai_local_key" id="aiLocalKey" value="" autocomplete="new-password" placeholder="sk-…">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Models') }}</b><small>{{ _('One model ID per line, as the server lists it. Add a line to make another model available.') }}<br>
+          <button class="btn sm" type="button" id="aiLoadModels" style="margin-top:6px">{{ _('Load from server') }}</button></small></div>
+        <textarea name="ai_local_models" id="aiLocalModels" rows="5" style="width:320px" spellcheck="false">{{ settings.ai_local_models }}</textarea>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Model to use') }}</b><small>{{ _('Chat replies with this model. Save after adding a model to pick it here.') }}</small></div>
+        <select name="ai_local_model" style="width:320px">
+          {% for m in settings.ai_local_models.splitlines() if m.strip() %}
+            <option value="{{ m.strip() }}" {{ 'selected' if m.strip() == settings.ai_local_model }}>{{ m.strip() }}</option>
+          {% else %}
+            <option value="">{{ _('(add a model above, then save)') }}</option>
+          {% endfor %}
+        </select>
       </div>
     </div>
   </div>
@@ -227,6 +311,30 @@
 {% block scripts %}
 <script>
   const t = Speak.t;
+  // Chat AI: show the settings of the chosen provider; "Load from server" fills the model list
+  const aiProvider = document.getElementById('aiProvider');
+  const showAiPane = () => document.querySelectorAll('.ai-pane').forEach(
+    (p) => { p.hidden = p.dataset.provider !== aiProvider.value; });
+  aiProvider?.addEventListener('change', showAiPane);
+  if (aiProvider) showAiPane();
+  document.getElementById('aiLoadModels')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const r = await fetch('{{ url_for('ai_local_models') }}', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: document.getElementById('aiLocalUrl').value,
+                               key: document.getElementById('aiLocalKey').value }),
+      });
+      const d = await r.json();
+      if (!r.ok) { Speak.toast(d.error, 'error'); return; }
+      const box = document.getElementById('aiLocalModels');
+      const have = box.value.split('\n').map((m) => m.trim()).filter(Boolean);
+      const added = d.models.filter((m) => !have.includes(m));
+      box.value = [...have, ...added].join('\n');
+      Speak.toast(t('{n} models on the server, {k} added. Save to use them.').replace('{n}', d.models.length).replace('{k}', added.length), 'success');
+    } catch { Speak.toast(t('Could not reach the server.'), 'error'); }
+    finally { b.disabled = false; }
+  });
   document.getElementById('testSound')?.addEventListener('click', async (e) => {
     const b = e.currentTarget; b.disabled = true;
     try {
@@ -275,6 +383,34 @@
       const r = await fetch('{{ url_for('player_stop') }}', { method: 'POST' });
       Speak.toast((await r.json()).message, 'success');
     } catch { Speak.toast(t('Could not reach the server.'), 'error'); }
+  });
+  // MQTT status: refresh every 3 s so retries and reconnects show without reloading the page
+  const mqttBox = document.getElementById('mqttStatus');
+  const mqttTag = { connected: 'ok', error: 'err' };
+  const showMqtt = (s) => {
+    const first = mqttBox.querySelector('span');
+    const tag = first.querySelector('.tag');
+    tag.className = 'tag ' + (mqttTag[s.state] || 'off');
+    tag.textContent = s.state;
+    first.lastChild.textContent = ' ' + s.detail;
+    document.querySelectorAll('#mqttConn [data-k]').forEach((el) => {
+      const v = s[el.dataset.k];
+      el.hidden = !v;
+      el.querySelector('b').textContent = v || '';
+    });
+  };
+  if ({{ 'true' if mqtt.state != 'off' else 'false' }}) setInterval(async () => {
+    try { showMqtt(await (await fetch('{{ url_for('mqtt_status') }}')).json()); } catch {}
+  }, 3000);
+  document.getElementById('mqttReconnect')?.addEventListener('click', async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await fetch('{{ url_for('mqtt_reconnect') }}', { method: 'POST' });
+      const d = await r.json();
+      if (!r.ok) { Speak.toast(d.error, 'error'); return; }
+      Speak.toast(d.message, 'success'); showMqtt(d.status);
+    } catch { Speak.toast(t('Could not reach the server.'), 'error'); }
+    finally { setTimeout(() => { e.target.disabled = false; }, 2000); }
   });
   document.querySelectorAll('input[name=theme]').forEach((r) =>
     r.addEventListener('change', () => { document.documentElement.dataset.theme = r.value; }));
