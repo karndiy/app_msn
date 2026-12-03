@@ -2,6 +2,7 @@
 import asyncio
 import functools
 import hashlib
+import json
 import mimetypes
 import os
 import queue
@@ -20,6 +21,7 @@ from urllib.parse import urlparse
 import click
 from flask import (Flask, abort, flash, g, has_request_context, jsonify, make_response,
                    redirect, render_template, request, send_from_directory, session, url_for)
+import anthropic
 import requests
 from gtts import gTTS
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -29,6 +31,7 @@ try:
 except ImportError:  # app still works with Google only
     edge_tts = None
 
+import chat_ai
 import docs
 from i18n import UI_LANGS, js_strings, translate
 from messages import FIELDS as MESSAGE_FIELDS, PayloadError, normalize
@@ -124,8 +127,24 @@ DEFAULT_SETTINGS = {
     "mqtt_topic": "appmsn/speak",
     "mqtt_qos": 1,
     "mqtt_client_id": "",
+    # Advanced (same as MQTTX): connect timeout s, keep alive s, auto reconnect, reconnect period ms
+    "mqtt_connect_timeout": 10,
+    "mqtt_keepalive": 60,
+    "mqtt_auto_reconnect": True,
+    "mqtt_reconnect_period": 4000,
+    "mqtt_alert": True,          # alert (chime + speech + pop-up) when the connection is lost / back
+    # Chat AI (Claude). The key can also come from the ANTHROPIC_API_KEY environment variable.
+    "ai_enabled": False,
+    "ai_model": "claude-opus-5-5",
+    "ai_api_key": "",
+    # "claude" (Claude API) or "local" (an OpenAI-compatible server: Open WebUI, vLLM, LM Studio, Ollama)
+    "ai_provider": "claude",
+    "ai_local_url": "https://ai.esm-solution.com/api/v1",
+    "ai_local_key": "",
+    "ai_local_models": "",      # one model id per line
+    "ai_local_model": "",
 }
-SOURCES = {"web": "Web", "api": "API", "mqtt": "MQTT", "schedule": "Schedule", "phrase": "Phrase"}
+SOURCES = {"web": "Web", "api": "API", "mqtt": "MQTT", "schedule": "Schedule", "phrase": "Phrase", "ai": "AI"}
 CATEGORIES = {"noti": "Alert", "sms": "SMS"}     # standard message types kept in History
 LEVEL_LABELS = {"info": "Info", "warning": "Warning", "critical": "Critical"}
 THEMES = {"light": "Light", "warm": "Warm", "dark": "Dark", "system": "System"}
@@ -282,6 +301,14 @@ def init_db():
                    last_login_at TEXT
                )"""
         )
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS chat_threads (
+                   user_id    INTEGER PRIMARY KEY,      -- one conversation per user
+                   messages   TEXT    NOT NULL,         -- Messages API history (JSON), kept unchanged
+                   log        TEXT    NOT NULL,         -- what the page shows (JSON)
+                   updated_at TEXT    NOT NULL
+               )"""
+        )
 
 
 def now_iso():
@@ -328,7 +355,8 @@ def inject_globals():
             "speed_min": SPEED_MIN, "speed_max": SPEED_MAX, "chimes": CHIMES,
             "weekdays": WEEKDAYS, "repeat_max": REPEAT_MAX, "_": _, "ui_lang": ui_lang(),
             "ui_langs": UI_LANGS, "js_i18n": js_strings(ui_lang()),
-            "current_user": current_user(), "is_admin": is_admin(), "roles": ROLES}
+            "current_user": current_user(), "is_admin": is_admin(), "roles": ROLES,
+            "mqtt_side": mqtt_brief() if current_user() else None}
 
 
 # ---------- API keys ----------
@@ -372,7 +400,8 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9_.-]{2,32}$")
 # Who may open what. Everything not listed needs a logged-in user (role "user" or "admin").
 PUBLIC_ENDPOINTS = {"static", "login", "setup", "set_lang", "api_health", "api_speak", "api_play", "api_message"}  # api_*: API key
 ADMIN_ENDPOINTS = {
-    "keys", "settings_page", "test_sound", "preview_voice", "test_chime", "mqtt_status",
+    "keys", "settings_page", "test_sound", "preview_voice", "test_chime", "mqtt_status", "mqtt_reconnect",
+    "chat_page", "chat_send", "chat_reset", "ai_local_models",
     "phrase_delete", "schedule_toggle", "schedule_run", "schedule_delete", "delete",
     "users", "user_update", "user_delete",
 }
@@ -1069,7 +1098,24 @@ def handle_mqtt_payload(p):
         return message_summary(*handle_message(p, "mqtt"))
 
 
-mqtt_client = MqttSubscriber(handle_mqtt_payload, app.logger)
+def handle_mqtt_event(event, detail):
+    """The broker connection was lost ("down") or is back ("up"): raise an alert if Settings say so.
+    Runs on the MQTT worker thread. Returns a short summary for the status."""
+    with app.app_context():
+        s = get_settings()
+        if not s["mqtt_alert"]:
+            return f"connection {event} (alert off)"
+        lang = s["default_lang"]
+        if event == "down":
+            text, level = _in_lang("Lost connection to the MQTT server. Reconnecting automatically.", lang), "warning"
+        else:
+            text, level = _in_lang("Connected to the MQTT server again.", lang), "info"
+        p = normalize({"type": "noti", "title": "MQTT", "text": text, "level": level})
+        app.logger.info("MQTT connection %s: %s", event, detail)
+        return message_summary(*handle_message(p, "mqtt"))
+
+
+mqtt_client = MqttSubscriber(handle_mqtt_payload, app.logger, on_event=handle_mqtt_event)
 
 
 def voice_label(row):
@@ -1199,96 +1245,161 @@ def keys():
                            gtts_version=GTTS_VERSION, mqtt=get_settings())
 
 
+def validate_settings_form(f):
+    """Settings form (or a dict shaped like it) -> (values to save, errors). Shared by the
+    Settings page and the Chat AI "update_settings" tool, so both follow the same rules."""
+    errors = []
+    lang = f.get("default_lang", "th")
+    if lang not in LANGUAGES:
+        errors.append(_("Unsupported default language."))
+    try:
+        volume = int(f.get("server_volume", 100))
+        poll = int(f.get("poll_seconds", 2))
+        speed = int(f.get("speech_speed", 100))
+    except ValueError:
+        volume, poll, speed = -1, -1, -1
+    if not SPEED_MIN <= speed <= SPEED_MAX:
+        errors.append(_("Speed must be between {min}% and {max}%.", min=SPEED_MIN, max=SPEED_MAX))
+    if not 0 <= volume <= 100:
+        errors.append(_("Volume must be between 0 and 100."))
+    if not 1 <= poll <= 60:
+        errors.append(_("Check interval must be between 1 and 60 seconds."))
+    voice_th = f.get("voice_th", GOOGLE)
+    voice_en = f.get("voice_en", GOOGLE)
+    if not (find_voice("th", voice_th) and find_voice("en", voice_en)):
+        errors.append(_("Unknown voice."))
+    theme = f.get("theme", "system")
+    if theme not in THEMES:
+        errors.append(_("Unknown theme."))
+    chime = f.get("chime", "none")
+    if chime not in CHIMES:
+        errors.append(_("Unknown chime."))
+    try:
+        quiet_start = parse_hhmm(f.get("quiet_start", "22:00"))
+        quiet_end = parse_hhmm(f.get("quiet_end", "07:00"))
+    except ValueError:
+        errors.append(_("Quiet hours must be times like 22:00."))
+        quiet_start = quiet_end = "00:00"
+    try:
+        retention = int(f.get("retention_days", 0) or 0)
+    except ValueError:
+        retention = -1
+    if not 0 <= retention <= 3650:
+        errors.append(_("Keep messages: 0 (forever) to 3650 days."))
+    cur = get_settings()
+    mqtt = {
+        "mqtt_enabled": f.get("mqtt_enabled") == "on",
+        "mqtt_host": f.get("mqtt_host", "").strip(),
+        "mqtt_tls": f.get("mqtt_tls") == "on",
+        "mqtt_tls_insecure": f.get("mqtt_tls_insecure") == "on",
+        "mqtt_ca_file": f.get("mqtt_ca_file", "").strip(),
+        "mqtt_username": f.get("mqtt_username", "").strip(),
+        # blank password field = keep the saved one (it is never sent back to the page)
+        "mqtt_password": ("" if f.get("mqtt_password_clear") == "on"
+                          else f.get("mqtt_password") or cur["mqtt_password"]),
+        "mqtt_topic": f.get("mqtt_topic", "").strip(),
+        "mqtt_client_id": f.get("mqtt_client_id", "").strip(),
+    }
+    try:
+        mqtt["mqtt_port"] = int(f.get("mqtt_port", 8883))
+        mqtt["mqtt_qos"] = int(f.get("mqtt_qos", 1))
+    except ValueError:
+        mqtt["mqtt_port"], mqtt["mqtt_qos"] = 0, -1
+    mqtt["mqtt_alert"] = f.get("mqtt_alert") == "on"
+    mqtt["mqtt_auto_reconnect"] = f.get("mqtt_auto_reconnect") == "on"
+    for key, default, lo, hi, msg in (
+            ("mqtt_connect_timeout", 10, 1, 300, _("Connect timeout: 1–300 seconds.")),
+            ("mqtt_keepalive", 60, 0, 65535, _("Keep alive: 0–65535 seconds.")),
+            ("mqtt_reconnect_period", 4000, 100, 3600000, _("Reconnect period: 100–3600000 ms."))):
+        try:
+            mqtt[key] = int(f.get(key, default))
+        except ValueError:
+            mqtt[key] = lo - 1
+        if not lo <= mqtt[key] <= hi:
+            errors.append(msg)
+    if not 1 <= mqtt["mqtt_port"] <= 65535:
+        errors.append(_("MQTT port must be between 1 and 65535."))
+    if mqtt["mqtt_qos"] not in (0, 1, 2):
+        errors.append(_("MQTT QoS must be 0, 1 or 2."))
+    if mqtt["mqtt_ca_file"] and not os.path.isfile(mqtt["mqtt_ca_file"]):
+        errors.append(_("CA certificate file not found on the server."))
+    if mqtt["mqtt_enabled"] and not (mqtt["mqtt_host"] and mqtt["mqtt_topic"]):
+        errors.append(_("MQTT needs a broker host and a topic."))
+    ai_model = f.get("ai_model", "").strip() or DEFAULT_SETTINGS["ai_model"]
+    if not re.fullmatch(r"[a-z0-9][a-z0-9.\-]{2,63}", ai_model):
+        errors.append(_("Unknown AI model name."))
+    ai_provider = f.get("ai_provider", cur["ai_provider"])
+    if ai_provider not in ("claude", "local"):
+        errors.append(_("Unknown AI provider."))
+    local_url = chat_ai.chat_url(f.get("ai_local_url", cur["ai_local_url"]))
+    if local_url and not re.fullmatch(r"https?://[^\s/]+(/\S*)?", local_url):
+        errors.append(_("Local AI: the API base URL must start with http:// or https://"))
+    local_models = []
+    for m in str(f.get("ai_local_models", cur["ai_local_models"])).splitlines():
+        m = m.strip()
+        if m and m not in local_models:
+            local_models.append(m)
+    if any(len(m) > 200 or any(c.isspace() for c in m) for m in local_models) or len(local_models) > 100:
+        errors.append(_("Local AI: model IDs must be one per line, without spaces."))
+    local_model = (f.get("ai_local_model", cur["ai_local_model"]) or "").strip()
+    if local_model not in local_models:
+        local_model = local_models[0] if local_models else ""
+    if f.get("ai_enabled") == "on" and ai_provider == "local" and not (local_url and local_model):
+        errors.append(_("Local AI needs an API base URL and at least one model."))
+    values = {
+        "default_lang": lang,
+        "default_slow": f.get("default_slow") == "on",
+        "voice_th": voice_th,
+        "voice_en": voice_en,
+        "speech_speed": speed,
+        "play_on_server": f.get("play_on_server") == "on",
+        "server_volume": volume,
+        "poll_seconds": poll,
+        "theme": theme,
+        "chime": chime,
+        "quiet_enabled": f.get("quiet_enabled") == "on",
+        "quiet_start": quiet_start,
+        "quiet_end": quiet_end,
+        "retention_days": retention,
+        **mqtt,
+        "ai_enabled": f.get("ai_enabled") == "on",
+        "ai_model": ai_model,
+        # blank = keep the saved key (it is never sent back to the page)
+        "ai_api_key": ("" if f.get("ai_api_key_clear") == "on"
+                       else f.get("ai_api_key", "").strip() or cur["ai_api_key"]),
+        "ai_provider": ai_provider,
+        "ai_local_url": local_url,
+        "ai_local_key": ("" if f.get("ai_local_key_clear") == "on"
+                         else f.get("ai_local_key", "").strip() or cur["ai_local_key"]),
+        "ai_local_models": "\n".join(local_models),
+        "ai_local_model": local_model,
+    }
+    return values, errors
+
+
+def settings_as_form(s):
+    """Saved settings -> the form fields that would save them unchanged (secrets left blank = keep)."""
+    form = {}
+    for k, v in s.items():
+        if k in SECRET_SETTINGS:
+            continue
+        if isinstance(v, bool):
+            if v:
+                form[k] = "on"
+        else:
+            form[k] = str(v)
+    return form
+
+
 @app.route("/settings", methods=["GET", "POST"])
 def settings_page():
     if request.method == "POST":
-        f = request.form
-        errors = []
-        lang = f.get("default_lang", "th")
-        if lang not in LANGUAGES:
-            errors.append(_("Unsupported default language."))
-        try:
-            volume = int(f.get("server_volume", 100))
-            poll = int(f.get("poll_seconds", 2))
-            speed = int(f.get("speech_speed", 100))
-        except ValueError:
-            volume, poll, speed = -1, -1, -1
-        if not SPEED_MIN <= speed <= SPEED_MAX:
-            errors.append(_("Speed must be between {min}% and {max}%.", min=SPEED_MIN, max=SPEED_MAX))
-        if not 0 <= volume <= 100:
-            errors.append(_("Volume must be between 0 and 100."))
-        if not 1 <= poll <= 60:
-            errors.append(_("Check interval must be between 1 and 60 seconds."))
-        voice_th = f.get("voice_th", GOOGLE)
-        voice_en = f.get("voice_en", GOOGLE)
-        if not (find_voice("th", voice_th) and find_voice("en", voice_en)):
-            errors.append(_("Unknown voice."))
-        theme = f.get("theme", "system")
-        if theme not in THEMES:
-            errors.append(_("Unknown theme."))
-        chime = f.get("chime", "none")
-        if chime not in CHIMES:
-            errors.append(_("Unknown chime."))
-        try:
-            quiet_start = parse_hhmm(f.get("quiet_start", "22:00"))
-            quiet_end = parse_hhmm(f.get("quiet_end", "07:00"))
-        except ValueError:
-            errors.append(_("Quiet hours must be times like 22:00."))
-            quiet_start = quiet_end = "00:00"
-        try:
-            retention = int(f.get("retention_days", 0) or 0)
-        except ValueError:
-            retention = -1
-        if not 0 <= retention <= 3650:
-            errors.append(_("Keep messages: 0 (forever) to 3650 days."))
-        cur = get_settings()
-        mqtt = {
-            "mqtt_enabled": f.get("mqtt_enabled") == "on",
-            "mqtt_host": f.get("mqtt_host", "").strip(),
-            "mqtt_tls": f.get("mqtt_tls") == "on",
-            "mqtt_tls_insecure": f.get("mqtt_tls_insecure") == "on",
-            "mqtt_ca_file": f.get("mqtt_ca_file", "").strip(),
-            "mqtt_username": f.get("mqtt_username", "").strip(),
-            # blank password field = keep the saved one (it is never sent back to the page)
-            "mqtt_password": ("" if f.get("mqtt_password_clear") == "on"
-                              else f.get("mqtt_password") or cur["mqtt_password"]),
-            "mqtt_topic": f.get("mqtt_topic", "").strip(),
-            "mqtt_client_id": f.get("mqtt_client_id", "").strip(),
-        }
-        try:
-            mqtt["mqtt_port"] = int(f.get("mqtt_port", 8883))
-            mqtt["mqtt_qos"] = int(f.get("mqtt_qos", 1))
-        except ValueError:
-            mqtt["mqtt_port"], mqtt["mqtt_qos"] = 0, -1
-        if not 1 <= mqtt["mqtt_port"] <= 65535:
-            errors.append(_("MQTT port must be between 1 and 65535."))
-        if mqtt["mqtt_qos"] not in (0, 1, 2):
-            errors.append(_("MQTT QoS must be 0, 1 or 2."))
-        if mqtt["mqtt_ca_file"] and not os.path.isfile(mqtt["mqtt_ca_file"]):
-            errors.append(_("CA certificate file not found on the server."))
-        if mqtt["mqtt_enabled"] and not (mqtt["mqtt_host"] and mqtt["mqtt_topic"]):
-            errors.append(_("MQTT needs a broker host and a topic."))
+        values, errors = validate_settings_form(request.form)
         if errors:
             for e in errors:
                 flash(e, "error")
         else:
-            save_settings({
-                "default_lang": lang,
-                "default_slow": f.get("default_slow") == "on",
-                "voice_th": voice_th,
-                "voice_en": voice_en,
-                "speech_speed": speed,
-                "play_on_server": f.get("play_on_server") == "on",
-                "server_volume": volume,
-                "poll_seconds": poll,
-                "theme": theme,
-                "chime": chime,
-                "quiet_enabled": f.get("quiet_enabled") == "on",
-                "quiet_start": quiet_start,
-                "quiet_end": quiet_end,
-                "retention_days": retention,
-                **mqtt,
-            })
+            save_settings(values)
             mqtt_client.reconfigure(get_settings())
             flash(_("Settings saved."), "success")
         return redirect(url_for("settings_page"))
@@ -1299,6 +1410,39 @@ def settings_page():
 @app.get("/api/mqtt/status")
 def mqtt_status():
     return jsonify(mqtt_client.status)
+
+
+def mqtt_brief():
+    """What the sidebar shows about the MQTT connection (no secrets). None when MQTT is off."""
+    s = get_settings()
+    if not s["mqtt_enabled"]:
+        return None
+    st = mqtt_client.status
+    last = st.get("last_message") or ""
+    return {
+        "state": st["state"], "detail": st["detail"],
+        "broker": f"{'mqtts' if s['mqtt_tls'] else 'mqtt'}://{s['mqtt_host']}:{s['mqtt_port']}",
+        "topic": s["mqtt_topic"], "qos": s["mqtt_qos"], "username": s["mqtt_username"],
+        "received": st["received"], "pending": st["pending"], "attempts": st.get("attempts", 0),
+        "last_connected": st.get("last_connected"), "next_retry": st.get("next_retry"),
+        "last_message": last[:19] if last else None,       # just its time
+        "auto_reconnect": s["mqtt_auto_reconnect"],
+    }
+
+
+@app.get("/api/mqtt/brief")
+def mqtt_brief_api():
+    """Sidebar status for any logged-in user (the full status is admin only)."""
+    return jsonify(mqtt_brief() or {"state": "off"})
+
+
+@app.post("/settings/mqtt/reconnect")
+def mqtt_reconnect():
+    """Try to connect again now instead of waiting for the next retry."""
+    if mqtt_client.status["state"] == "off":
+        return jsonify(error=_("MQTT is turned off.")), 400
+    mqtt_client.reconnect_now()
+    return jsonify(message=_("Reconnecting…"), status=mqtt_client.status)
 
 
 @app.post("/player/stop")
@@ -1360,6 +1504,260 @@ def test_chime():
     if path is None:
         return jsonify(error=_("Pick a chime (ffmpeg is needed to make it).")), 400
     return jsonify(url=url_for("audio", filename=os.path.basename(path)))
+
+
+# ---------- Chat AI (Claude runs the app through tools; see chat_ai.py) ----------
+SECRET_SETTINGS = ("mqtt_password", "ai_api_key", "ai_local_key")
+
+
+def _ai_key():
+    return get_settings()["ai_api_key"] or os.environ.get("ANTHROPIC_API_KEY", "")
+
+
+def ai_choice(s):
+    """(provider, model name to show, ready?) for the current settings."""
+    if s["ai_provider"] == "local":
+        return "local", s["ai_local_model"], bool(s["ai_enabled"] and s["ai_local_url"] and s["ai_local_model"])
+    return "claude", s["ai_model"], bool(s["ai_enabled"] and _ai_key())
+
+
+def _row_brief(r):
+    d = {"id": r["id"], "time": r["created_at"], "source": r["source"], "kind": r["kind"],
+         "text": r["text"][:300]}
+    if r["category"]:
+        d["category"] = r["category"]
+    if r["level"]:
+        d["level"] = r["level"]
+    if r["url"]:
+        d["url"] = r["url"]
+    return d
+
+
+def ai_tool(name, a):
+    """Run one Chat AI tool. Returns (text for Claude, is_error). Same rules as the web pages."""
+    db = get_db()
+    J = chat_ai.as_json
+    if name == "send_message":
+        data = {k: v for k, v in a.items() if v is not None}
+        try:
+            row, queued = handle_message(normalize(data), "ai")
+        except (PayloadError, SpeechError) as exc:
+            return str(exc), True
+        return message_summary(row, queued), False
+    if name == "get_history":
+        q, args = "SELECT * FROM speeches WHERE 1=1", []
+        if a.get("source"):
+            q += " AND source = ?"; args.append(a["source"])
+        if a.get("category"):
+            q += " AND category = ?"; args.append(a["category"])
+        if a.get("search"):
+            q += " AND text LIKE ?"; args.append(f"%{a['search']}%")
+        limit = max(1, min(50, int(a.get("limit") or 10)))
+        rows = db.execute(q + " ORDER BY id DESC LIMIT ?", (*args, limit)).fetchall()
+        return J([_row_brief(r) for r in rows]), False
+    if name == "get_status":
+        st = get_stats()
+        return J({"now": now_iso(), "player": player_status(), "play_on_server": get_settings()["play_on_server"],
+                  "quiet_hours_now": in_quiet_hours(get_settings()),
+                  "messages_total": st["total"], "messages_today": st["today"],
+                  "mqtt": mqtt_client.status}), False
+    if name == "get_settings":
+        s = dict(get_settings())
+        for k in SECRET_SETTINGS:
+            s[k] = "(set)" if s[k] else "(not set)"
+        return J(s), False
+    if name == "update_settings":
+        changes = a.get("changes")
+        if not isinstance(changes, dict) or not changes:
+            return "Give 'changes' as an object of setting names and new values.", True
+        cur = get_settings()
+        bad = [k for k in changes if k not in DEFAULT_SETTINGS or k.startswith("ai_")]
+        if bad:
+            return f"Cannot change: {', '.join(bad)} (unknown setting or a Chat AI setting).", True
+        form = settings_as_form(cur)
+        for k, v in changes.items():
+            if isinstance(DEFAULT_SETTINGS[k], bool):
+                form.pop(k, None)
+                if v is True or str(v).strip().lower() in ("1", "true", "on", "yes"):
+                    form[k] = "on"
+            else:
+                form[k] = "" if v is None else str(v)
+        values, errors = validate_settings_form(form)
+        if errors:
+            return "Not saved: " + " ".join(errors), True
+        save_settings(values)
+        new = get_settings()
+        if any(k.startswith("mqtt_") for k in changes):
+            mqtt_client.reconfigure(new)
+        shown = {k: ("(set)" if k in SECRET_SETTINGS else new[k]) for k in changes}
+        return "Saved: " + J(shown), False
+    if name == "mqtt_reconnect":
+        if mqtt_client.status["state"] == "off":
+            return "MQTT is turned off (mqtt_enabled is false).", True
+        mqtt_client.reconnect_now()
+        return J({"ok": True, "status": mqtt_client.status}), False
+    if name == "list_phrases":
+        rows = db.execute("SELECT * FROM phrases ORDER BY label COLLATE NOCASE").fetchall()
+        return J([{k: r[k] for k in ("id", "label", "text", "lang", "voice", "repeat")} for r in rows]), False
+    if name == "add_phrase":
+        v, errors = _form_message({k: a.get(k) for k in ("text", "lang", "voice", "repeat")})
+        if errors:
+            return " ".join(errors), True
+        label = (a.get("label") or "").strip()[:60] or v["text"][:40]
+        cur = db.execute("INSERT INTO phrases (label, text, lang, voice, repeat, created_at) "
+                         "VALUES (?, ?, ?, ?, ?, ?)",
+                         (label, v["text"], v["lang"], v["voice"], v["repeat"], now_iso()))
+        db.commit()
+        return J({"saved_phrase_id": cur.lastrowid, "label": label}), False
+    if name == "speak_phrase":
+        p = db.execute("SELECT * FROM phrases WHERE id = ?", (a.get("id"),)).fetchone()
+        if p is None:
+            return "Phrase not found.", True
+        try:
+            row = create_speech(p["text"], p["lang"], source="ai", voice=p["voice"] or None, repeat=p["repeat"])
+        except SpeechError as exc:
+            return str(exc), True
+        return f"Playing phrase '{p['label']}' (message #{row['id']}).", False
+    if name == "list_schedules":
+        rows = db.execute("SELECT * FROM schedules ORDER BY enabled DESC, time").fetchall()
+        return J([{k: r[k] for k in ("id", "time", "days", "on_date", "enabled", "text", "lang", "repeat", "last_run")}
+                  for r in rows]), False
+    if name == "add_schedule":
+        v, errors = _form_message({k: a.get(k) for k in ("text", "lang", "voice", "repeat")})
+        try:
+            at = parse_hhmm(a.get("time", ""))
+        except ValueError:
+            errors.append("Time must look like 08:30.")
+            at = ""
+        on_date, days = None, "0123456"
+        if a.get("on_date"):
+            try:
+                on_date = datetime.strptime(a["on_date"], "%Y-%m-%d").strftime("%Y-%m-%d")
+            except ValueError:
+                errors.append("on_date must look like 2026-12-31.")
+        elif a.get("days") is not None:
+            days = "".join(sorted({d for d in str(a["days"]) if d in "0123456"}))
+            if not days:
+                errors.append("Pick at least one day (0 = Monday … 6 = Sunday).")
+        if errors:
+            return " ".join(errors), True
+        cur = db.execute("INSERT INTO schedules (text, lang, voice, repeat, time, days, on_date, created_at) "
+                         "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (v["text"], v["lang"], v["voice"], v["repeat"], at, days, on_date, now_iso()))
+        db.commit()
+        return J({"saved_schedule_id": cur.lastrowid, "time": at, "days": days, "on_date": on_date}), False
+    if name in ("set_schedule_enabled", "delete_schedule"):
+        if db.execute("SELECT 1 FROM schedules WHERE id = ?", (a.get("id"),)).fetchone() is None:
+            return "Schedule not found.", True
+        if name == "delete_schedule":
+            db.execute("DELETE FROM schedules WHERE id = ?", (a["id"],))
+        else:
+            db.execute("UPDATE schedules SET enabled = ? WHERE id = ?", (1 if a.get("enabled") else 0, a["id"]))
+        db.commit()
+        return "Done.", False
+    return f"Unknown tool: {name}", True
+
+
+def _chat_thread(uid, provider="claude"):
+    """(messages to send the model, log shown on the page). The two providers store messages in
+    different formats, so after switching provider the model starts fresh; the page log stays."""
+    row = get_db().execute("SELECT messages, log FROM chat_threads WHERE user_id = ?", (uid,)).fetchone()
+    if not row:
+        return [], []
+    stored = json.loads(row["messages"])
+    if isinstance(stored, list):                     # saved before Local AI existed: Claude format
+        stored = {"provider": "claude", "messages": stored}
+    msgs = stored["messages"] if stored.get("provider") == provider else []
+    return msgs, json.loads(row["log"])
+
+
+def _chat_save(uid, messages, log, provider="claude"):
+    messages = {"provider": provider, "messages": messages}
+    db = get_db()
+    db.execute("INSERT INTO chat_threads (user_id, messages, log, updated_at) VALUES (?, ?, ?, ?) "
+               "ON CONFLICT(user_id) DO UPDATE SET messages = excluded.messages, log = excluded.log, "
+               "updated_at = excluded.updated_at",
+               (uid, json.dumps(messages, ensure_ascii=False), json.dumps(log, ensure_ascii=False), now_iso()))
+    db.commit()
+
+
+@app.get("/chat")
+def chat_page():
+    s = get_settings()
+    _msgs, log = _chat_thread(current_user()["id"])
+    provider, model, ready = ai_choice(s)
+    return render_template("chat.html", page="chat", log=log, ai_ready=ready, ai_model=model,
+                           ai_provider=provider)
+
+
+_chat_locks: dict[int, threading.Lock] = {}
+
+
+@app.post("/chat/send")
+def chat_send():
+    s = get_settings()
+    text = ((request.get_json(silent=True) or {}).get("message") or "").strip()
+    if not text:
+        return jsonify(error=_("Type a message first.")), 400
+    if len(text) > 4000:
+        return jsonify(error=_("Message too long (max {max} characters).", max=4000)), 400
+    provider, model, ready = ai_choice(s)
+    if not ready:
+        return jsonify(error=_("Chat AI is off. Turn it on and set up Local AI (URL and model) in Settings.")
+                       if provider == "local" else
+                       _("Chat AI is off. Turn it on and add a Claude API key in Settings.")), 400
+    uid = current_user()["id"]
+    lock = _chat_locks.setdefault(uid, threading.Lock())
+    if not lock.acquire(blocking=False):
+        return jsonify(error=_("Still working on your last message…")), 409
+    try:
+        messages, log = _chat_thread(uid, provider)
+        log.append({"role": "user", "text": text, "time": now_iso()})
+        try:
+            if provider == "local":
+                out = chat_ai.run_turn_local(s["ai_local_url"], s["ai_local_key"], model, messages, text, ai_tool)
+            else:
+                client = anthropic.Anthropic(api_key=_ai_key(), timeout=120.0)
+                out = chat_ai.run_turn(client, model, messages, text, ai_tool)
+            entry = {"role": "assistant", "text": out["reply"], "tools": out["tools"], "time": now_iso(),
+                     "model": model}
+            status = 200
+        except chat_ai.ChatError as exc:
+            entry = {"role": "error", "text": str(exc), "tools": getattr(exc, "tools", []), "time": now_iso()}
+            status = 502
+        log.append(entry)
+        if status != 200 and not entry["tools"]:
+            log.pop()                          # nothing happened: forget the failed question too
+            log.pop()
+        else:
+            _chat_save(uid, messages, log, provider)
+        return jsonify(entry), status
+    finally:
+        lock.release()
+
+
+@app.post("/settings/ai/models")
+def ai_local_models():
+    """Ask the local AI server which models it has (the "Load from server" button). Uses the URL and
+    key typed on the page, or the saved ones when the key field is left empty."""
+    s = get_settings()
+    f = request.get_json(silent=True) or {}
+    url = chat_ai.chat_url(f.get("url") or s["ai_local_url"])
+    if not re.fullmatch(r"https?://[^\s/]+(/\S*)?", url):
+        return jsonify(error=_("Local AI: the API base URL must start with http:// or https://")), 400
+    try:
+        models = chat_ai.list_models(url, (f.get("key") or "").strip() or s["ai_local_key"])
+    except Exception as exc:
+        return jsonify(error=chat_ai._local_error(exc)), 502
+    return jsonify(models=models)
+
+
+@app.post("/chat/reset")
+def chat_reset():
+    db = get_db()
+    db.execute("DELETE FROM chat_threads WHERE user_id = ?", (current_user()["id"],))
+    db.commit()
+    return jsonify(ok=True)
 
 
 # ---------- Phrases (one-click messages) ----------

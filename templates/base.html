@@ -32,10 +32,29 @@
       <a href="{{ url_for('users') }}" class="{{ 'active' if page == 'users' }}">{{ icon('users') }} {{ _('Users') }}</a>
       <a href="{{ url_for('keys') }}" class="{{ 'active' if page == 'keys' }}">{{ icon('key') }} {{ _('API Keys') }}</a>
       <a href="{{ url_for('settings_page') }}" class="{{ 'active' if page == 'settings' }}">{{ icon('settings') }} {{ _('Settings') }}</a>
+      <div class="nav-label">{{ _('Assistant') }}</div>
+      <a href="{{ url_for('chat_page') }}" class="{{ 'active' if page == 'chat' }}">{{ icon('chat') }} {{ _('Chat AI') }}</a>
       {% endif %}
       <div class="nav-label">{{ _('Support') }}</div>
       <a href="{{ url_for('help_page') }}" class="{{ 'active' if page == 'help' }}">{{ icon('help') }} {{ _('Help') }}</a>
     </nav>
+
+    {% if mqtt_side %}
+    {% set m = mqtt_side %}
+    <div class="mqtt-side state-{{ m.state }}" id="mqttSide" data-url="{{ url_for('mqtt_brief_api') }}">
+      <div class="mqtt-side-head">
+        <span class="dot"></span><b>MQTT</b>
+        <span class="mqtt-state" data-f="state">{{ _({'connected': 'Connected', 'connecting': 'Connecting…', 'error': 'Disconnected'}.get(m.state, m.state)) }}</span>
+        {% if is_admin %}<a class="mqtt-side-link" href="{{ url_for('settings_page') }}#mqttStatus" title="{{ _('MQTT settings') }}">{{ icon('settings') }}</a>{% endif %}
+      </div>
+      <div class="mqtt-side-row" title="{{ _('Broker') }}"><span>{{ _('Broker') }}</span><code data-f="broker">{{ m.broker }}</code></div>
+      <div class="mqtt-side-row" title="{{ _('Topic') }}"><span>{{ _('Topic') }}</span><code data-f="topic">{{ m.topic }}</code> <small>QoS <span data-f="qos">{{ m.qos }}</span></small></div>
+      <div class="mqtt-side-row"><span>{{ _('Received') }}</span><b data-f="received">{{ m.received }}</b>{% if m.pending %} <small>({{ _('{n} waiting', n=m.pending) }})</small>{% endif %}</div>
+      <div class="mqtt-side-row" data-show="last_connected" {{ 'hidden' if not m.last_connected }}><span>{{ _('Connected at') }}</span><small data-f="last_connected">{{ (m.last_connected or '')[11:] }}</small></div>
+      <div class="mqtt-side-row" data-show="next_retry" {{ 'hidden' if not m.next_retry }}><span>{{ _('Next retry') }}</span><small data-f="next_retry">{{ (m.next_retry or '')[11:] }}</small> <small>#<span data-f="attempts">{{ m.attempts }}</span></small></div>
+      <div class="mqtt-side-detail" data-f="detail" {{ 'hidden' if m.state == 'connected' }}>{{ m.detail }}</div>
+    </div>
+    {% endif %}
 
     <div class="lang-switch" role="group" aria-label="Language · ภาษา">
       {% for code, label in ui_langs.items() %}
@@ -60,6 +79,28 @@
     </div>
   </aside>
   <div class="scrim" id="scrim"></div>
+  {% if mqtt_side %}
+  <script>
+    (() => {
+      const box = document.getElementById('mqttSide');
+      const names = { connected: '{{ _('Connected') }}', connecting: '{{ _('Connecting…') }}', error: '{{ _('Disconnected') }}', off: '{{ _('Off') }}' };
+      const time = (v) => (v || '').slice(11);
+      const show = (m) => {
+        box.className = 'mqtt-side state-' + m.state;
+        const set = (f, v) => { const e = box.querySelector(`[data-f="${f}"]`); if (e) e.textContent = v ?? ''; };
+        set('state', names[m.state] || m.state);
+        for (const f of ['broker', 'topic', 'qos', 'received', 'attempts', 'detail']) set(f, m[f]);
+        set('last_connected', time(m.last_connected)); set('next_retry', time(m.next_retry));
+        box.querySelectorAll('[data-show]').forEach((e) => { e.hidden = !m[e.dataset.show]; });
+        box.querySelector('[data-f="detail"]').hidden = m.state === 'connected';
+      };
+      setInterval(async () => {
+        if (document.hidden) return;
+        try { show(await (await fetch(box.dataset.url)).json()); } catch {}
+      }, 4000);
+    })();
+  </script>
+  {% endif %}
 
   <div class="main">
     <header class="toolbar">

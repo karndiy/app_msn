@@ -137,6 +137,14 @@ username/password, topic (wildcards OK, e.g. `appmsn/#`), QoS. Optional CA certi
 with a private CA; "Allow self-signed certificate" skips checks (trusted networks only).
 Status, message count and last error are shown on the same page (`GET /api/mqtt/status` as JSON).
 
+**Connection** — the app keeps the broker connected by itself and shows the real reason for every failure
+(connection refused, host not found, timed out, TLS certificate not trusted, login refused …).
+**Advanced** settings (same names as MQTTX): **Connect Timeout** (s, default 10), **Keep Alive** (s, default
+60), **Auto Reconnect** (on/off) and **Reconnect Period** (ms, default 4000). **Reconnect now** retries at
+once. **Alert on disconnect** plays one alert (also in History and as a pop-up) when the connection is
+lost and one when it is back. While MQTT is on, the sidebar shows its state, broker, topic, messages
+received and the last error to every logged-in user (`GET /api/mqtt/brief`).
+
 Every message on the topic is played on the server (needs "Play new messages on the server" on):
 
 | Payload | Result |
@@ -160,3 +168,21 @@ mosquitto_pub -h broker.example.com -p 8883 -u user -P pass -t appmsn/speak -m '
 mosquitto_pub -h broker.example.com -p 8883 -u user -P pass -t appmsn/speak \
   -m '{"url":"https://example.com/clip.mp4","type":"video","title":"Clip"}'
 ```
+
+## Chat AI
+Menu **Chat AI** (admins): chat with Claude in Thai or English, and it runs the app for you — speak text,
+send alerts/SMS, play links, stop, read History, manage quick phrases and schedules, read and change
+Settings (including MQTT) and check status. It can only use these app functions (see `chat_ai.py`):
+no shell, files, users or API keys, and passwords are hidden from it. Every action is listed under its
+answer, and messages it plays show in History with an **AI** tag.
+Turn it on in **Settings → Chat AI** with a Claude API key from console.anthropic.com (or set
+`ANTHROPIC_API_KEY`); the model defaults to `claude-opus-5-5`. Each admin has one conversation, kept
+until **New chat**.
+
+**AI provider**: *Claude API*, or *Local AI* — an OpenAI-compatible server on your network or company
+(Open WebUI, vLLM, LM Studio, Ollama). For Local AI set the **API base URL** (the part before
+`/chat/completions`; Open WebUI: `https://<server>/api/v1`), an **API key** if the server needs one
+(Open WebUI: Settings → Account → API keys), the **Models** (one ID per line, or **Load from server**),
+then save and pick the **Model to use**. The model must support tool calling (Qwen 3 does);
+`<think>` sections are removed from replies. Switching provider keeps the chat on screen, but the new
+model starts without the earlier conversation.
