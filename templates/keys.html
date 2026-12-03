@@ -161,6 +161,23 @@
 
   <div class="panel" style="margin-top:12px">
     <table>
+      <thead><tr><th>{{ _('Topic') }}</th><th>{{ _('Direction') }}</th><th>{{ _('Use') }}</th></tr></thead>
+      <tbody>
+        <tr><td><code>{{ mqtt_base }}</code></td><td>{{ _('send') }}</td><td>{{ _('Any message: JSON in the standard format, plain text (spoken) or a plain link (played)') }}</td></tr>
+        <tr><td><code>{{ mqtt_base }}/text</code></td><td>{{ _('send') }}</td><td>{{ _('Speak. Plain text is enough:') }} <code>สวัสดีครับ</code></td></tr>
+        <tr><td><code>{{ mqtt_base }}/link</code></td><td>{{ _('send') }}</td><td>{{ _('Play an audio/video link:') }} <code>https://host/song.mp3</code></td></tr>
+        <tr><td><code>{{ mqtt_base }}/noti</code></td><td>{{ _('send') }}</td><td>{{ _('Alert (chime, spoken, pop-up):') }} <code>Server down</code> {{ _('or') }} <code>{"text": "Server down", "title": "NAS", "level": "critical"}</code></td></tr>
+        <tr><td><code>{{ mqtt_base }}/sms</code></td><td>{{ _('send') }}</td><td>{{ _('Read an SMS aloud:') }} <code>{"text": "ถึงแล้ว", "from": "0812345678", "name": "Somchai"}</code></td></tr>
+        <tr><td><code>{{ mqtt_base }}/stop</code></td><td>{{ _('send') }}</td><td>{{ _('Stop playback and clear the queue (any payload)') }}</td></tr>
+        <tr><td><code>{{ mqtt_base }}/reply</code></td><td>{{ _('receive') }}</td><td>{{ _('Results: add "id" and "reply": true to a JSON payload (or "reply_to": "your/topic")') }}<br>
+          <code>{"id": "a1", "ok": true, "status": "queued", "type": "noti", "message_id": 42, "error": null, …}</code><br>
+          <small class="muted">status: queued | saved ({{ _('not played: speaker off or quiet hours') }}) | stopped | error</small></td></tr>
+        <tr><td><code>{{ mqtt_base }}/status</code></td><td>{{ _('receive') }}</td><td>{{ _('Retained online status:') }} <code>{"online": true, "client": "…", "time": "…"}</code> {{ _('(false when the Pi drops off)') }}</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="panel" style="margin-top:12px">
+    <table>
       <thead><tr><th>{{ _('Action') }}</th><th>{{ _('Payload (UTF-8)') }}</th></tr></thead>
       <tbody>
         <tr><td><b>{{ _('Speak') }}</b></td><td><code>{"text": "สวัสดีครับ", "lang": "th", "slow": false}</code></td></tr>
@@ -174,6 +191,8 @@
         <tr><td><b>{{ _('Play video') }}</b></td><td><code>{"url": "https://host/clip.mp4", "type": "video"}</code></td></tr>
         <tr><td><b>{{ _('Play (plain link)') }}</b></td><td><code>https://host/song.mp3</code> <span class="muted">— {{ _('audio/video from extension') }}</span></td></tr>
         <tr><td><b>{{ _('Stop') }}</b></td><td><code>{"type": "stop"}</code> <span class="muted">— {{ _('stop playback, clear queue') }}</span></td></tr>
+        <tr><td><b>{{ _('Alert') }}</b></td><td><code>{"type": "noti", "text": "Server is down", "title": "NAS", "level": "critical"}</code></td></tr>
+        <tr><td><b>{{ _('Speak + reply') }}</b></td><td><code>{"type": "text", "text": "ประชุม 10 โมง", "id": "msg-001", "reply": true}</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -193,16 +212,26 @@
       <li><code>title</code> – {{ _('optional name shown in History for a link.') }}</li>
     </ul>
 <pre class="code"># mosquitto_pub
-mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --capath /etc/ssl/certs{% endif %} \
+mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --cafile ca.crt{% endif %} \
   -u '{{ mqtt.mqtt_username or '&lt;user&gt;' }}' -P '&lt;password&gt;' -q 1 \
   -t '{{ mqtt.mqtt_topic or 'appmsn/speak' }}' \
   -m '{"text": "มีข้อความใหม่เข้ามาครับ", "lang": "th"}'
 
 # {{ _('play an MP3 link 2 times') }}
-mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --capath /etc/ssl/certs{% endif %} \
+mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --cafile ca.crt{% endif %} \
   -u '{{ mqtt.mqtt_username or '&lt;user&gt;' }}' -P '&lt;password&gt;' -q 1 \
   -t '{{ mqtt.mqtt_topic or 'appmsn/speak' }}' \
   -m '{"url": "http://nas.local/download/bell.mp3", "title": "Bell", "repeat": 2}'
+
+# {{ _('alert on the noti topic: plain text is enough') }}
+mosquitto_pub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --cafile ca.crt{% endif %} \
+  -u '{{ mqtt.mqtt_username or '&lt;user&gt;' }}' -P '&lt;password&gt;' -q 1 \
+  -t '{{ mqtt_base }}/noti' -m 'Server is down'
+
+# {{ _('watch replies and online status') }}
+mosquitto_sub -h {{ mqtt.mqtt_host or '&lt;broker&gt;' }} -p {{ mqtt.mqtt_port }}{% if mqtt.mqtt_tls %} --cafile ca.crt{% endif %} \
+  -u '{{ mqtt.mqtt_username or '&lt;user&gt;' }}' -P '&lt;password&gt;' -v \
+  -t '{{ mqtt_base }}/reply' -t '{{ mqtt_base }}/status'
 
 # {{ _('Python demo sender (mqtt_speak_sender.py in the app folder)') }}
 MQTT_USER='{{ mqtt.mqtt_username or '&lt;user&gt;' }}' MQTT_PASSWORD='&lt;password&gt;' \

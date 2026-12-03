@@ -187,7 +187,7 @@ def test_dashboard_shows_link_form(user_client):
 
 def test_mqtt_link_still_plays(app):
     from mqtt_sub import parse_payload
-    summary = appmod.handle_mqtt_payload(parse_payload(b"https://example.com/m.mp3"))
+    summary = appmod.handle_mqtt_payload(parse_payload(b"https://example.com/m.mp3"))["summary"]
     assert summary.startswith("audio #")
     assert rows()[0][:4] == ("https://example.com/m.mp3", "audio", "https://example.com/m.mp3", "mqtt")
     assert app.played == [("audio", saved_path(rows()[0]), 100)]

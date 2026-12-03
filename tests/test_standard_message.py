@@ -132,12 +132,12 @@ def test_api_speak_accepts_the_standard_format(anon, api_key, spoken):
 
 # ---------- MQTT ----------
 def test_mqtt_noti_and_sms(app, spoken):
-    s = appmod.handle_mqtt_payload(parse_payload('{"type":"noti","text":"Door open","level":"warning"}'.encode()))
+    s = appmod.handle_mqtt_payload(parse_payload('{"type":"noti","text":"Door open","level":"warning"}'.encode()))["summary"]
     assert s.startswith("noti #")
-    s = appmod.handle_mqtt_payload(parse_payload('{"type":"sms","text":"hi","from":"0811111111"}'.encode()))
+    s = appmod.handle_mqtt_payload(parse_payload('{"type":"sms","text":"hi","from":"0811111111"}'.encode()))["summary"]
     assert s.startswith("sms #")
     assert [r[1:] for r in db_rows()] == [("noti", "warning", "", "mqtt"), ("sms", "", "0811111111", "mqtt")]
-    assert appmod.handle_mqtt_payload(parse_payload(b'{"type":"stop"}')) == "stop playback"
+    assert appmod.handle_mqtt_payload(parse_payload(b'{"type":"stop"}'))["summary"] == "stop playback"
 
 
 # ---------- pages ----------

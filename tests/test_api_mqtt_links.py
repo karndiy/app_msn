@@ -54,20 +54,20 @@ def test_mqtt_link_payloads():
 
 
 def test_mqtt_link_repeat_and_summary(app, monkeypatch):
-    s = appmod.handle_mqtt_payload(parse_payload(b'{"url": "https://x.test/a.mp3", "title": "A", "repeat": 3}'))
+    s = appmod.handle_mqtt_payload(parse_payload(b'{"url": "https://x.test/a.mp3", "title": "A", "repeat": 3}'))["summary"]
     assert s.startswith("audio #") and "(saved copy)" in s and s.endswith(": A")
     assert app.played == [("audio", saved_path(rows()[0]), 100)] * 3
     monkeypatch.setattr(appmod, "in_quiet_hours", lambda s, now=None: True)
-    s = appmod.handle_mqtt_payload(parse_payload(b"https://x.test/b.mp3"))
+    s = appmod.handle_mqtt_payload(parse_payload(b"https://x.test/b.mp3"))["summary"]
     assert "not played" in s
 
 
 def test_mqtt_bad_link_is_an_error(app, web):  # noqa: F811
     web["https://x.test/page"] = {"body": HTML, "ctype": "text/html"}
     with pytest.raises(appmod.SpeechError, match="web page"):
-        appmod.handle_mqtt_payload(parse_payload(b"https://x.test/page"))
+        appmod.handle_mqtt_payload(parse_payload(b"https://x.test/page"))["summary"]
     with pytest.raises(appmod.SpeechError):
-        appmod.handle_mqtt_payload(parse_payload(b'{"url": "https://x.test/a.mp3", "repeat": "lots"}'))
+        appmod.handle_mqtt_payload(parse_payload(b'{"url": "https://x.test/a.mp3", "repeat": "lots"}'))["summary"]
 
 
 # ---------- MQTT worker: slow work never blocks the connection ----------

@@ -169,6 +169,25 @@ mosquitto_pub -h broker.example.com -p 8883 -u user -P pass -t appmsn/speak \
   -m '{"url":"https://example.com/clip.mp4","type":"video","title":"Clip"}'
 ```
 
+### MQTT topics and replies
+With the topic `appmsn/speak` (Settings → MQTT subscriber):
+
+| Topic | Direction | Use |
+|---|---|---|
+| `appmsn/speak` | send | Any message: standard JSON, plain text (spoken) or a plain link (played) |
+| `appmsn/speak/text` · `/link` · `/noti` · `/sms` · `/stop` | send | The type comes from the topic, so plain text is enough: `Server down` on `/noti` is an alert |
+| `appmsn/speak/reply` | receive | Results, when a JSON payload has `"reply": true` (or `"reply_to": "your/topic"`); for every message when *Reply to every message* is on |
+| `appmsn/speak/status` | receive | Retained `{"online": true}`; the broker's last-will sets it to `false` when the Pi drops off |
+
+A reply returns your `id` unchanged:
+```json
+{"id": "a1", "ok": true, "status": "queued", "type": "noti", "message_id": 42, "error": null,
+ "topic": "appmsn/speak/noti", "time": "2026-12-03T14:00:00", "client": "appmsn-1a2b3c4d"}
+```
+`status`: `queued` (playing on the speaker), `saved` (in History, not played: speaker off or quiet
+hours), `stopped`, `error` (see `error`). `python3 mqtt_speak_sender.py "ทดสอบ" --reply` sends a message
+and waits for the reply; `--watch` prints replies and status.
+
 ## Chat AI
 Menu **Chat AI** (admins): chat with Claude in Thai or English, and it runs the app for you — speak text,
 send alerts/SMS, play links, stop, read History, manage quick phrases and schedules, read and change
