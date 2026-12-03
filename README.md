@@ -186,3 +186,32 @@ until **New chat**.
 then save and pick the **Model to use**. The model must support tool calling (Qwen 3 does);
 `<think>` sections are removed from replies. Switching provider keeps the chat on screen, but the new
 model starts without the earlier conversation.
+
+## System (resources, backup, restart, update, recovery)
+Menu **System** (admins):
+- **Resources**, live every 5 s: CPU, temperature, power/throttling, memory and swap, SD card, the
+  app's own memory, audio files and database size. **Optimize now** deletes audio files no message uses,
+  keeps the audio folder under its limit, removes old messages and tidies the database.
+- **Automatic upkeep**: nightly backup and clean-up (default 03:00, keeps 7 automatic backups),
+  audio folder limit (default 500 MB, oldest audio goes first), scheduled app restart (waits until
+  nothing is playing), and health alerts (too hot, SD card almost full, low memory, under-voltage).
+- **Backup and restore**: a backup (`backups/appmsn-….zip`) holds the database, the secret key and
+  the TLS certificates (audio optional). Download it to keep a copy off the Pi. Restore from the list
+  or from an uploaded file; the current data is backed up first, then the app restarts.
+- **Update**: shows the version, checks the git branch for new commits, then backs up, updates
+  (`git merge --ff-only`, `pip install` when requirements change), checks the code compiles and
+  restarts. **Roll back** returns to the version before the last update.
+- **Restart and recovery**: restart the app; restart the Pi and install OS updates (apt) once allowed.
+
+Run once on the Pi to turn on everything:
+```bash
+sudo bash setup_system.sh
+```
+It installs `deploy/app-msn.service`:
+- **Start-up checks** (`recover.py`): a damaged database is restored from the newest backup. An update
+  after which the app fails to stay up 3 times is undone.
+- **Watchdog**: systemd restarts the app if its web server stops answering for 2 minutes.
+- **Memory limits**: `MemoryHigh` 350 MB, `MemoryMax` 500 MB.
+
+It also allows the app's user to run only `systemctl restart app-msn`, `systemctl reboot` and
+`/usr/local/sbin/app-msn-os-update` with sudo.

@@ -469,3 +469,18 @@ code { font: 12px ui-monospace, "SF Mono", Menlo, monospace; background: var(--f
 .mqtt-side.state-connecting .mqtt-side-detail { color: var(--orange); }
 @keyframes mqtt-blink { 50% { opacity: .35; } }
 .tag.ai { background: rgba(88,86,214,.15); color: #5856d6; }
+
+/* System page */
+.res-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 14px; }
+.res { display: flex; flex-direction: column; gap: 4px; }
+.res > span { font-size: 12px; color: var(--text-2); }
+.res > b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.res > small { font-size: 11px; color: var(--text-3); }
+.meter { height: 6px; border-radius: 3px; background: var(--fill-2); overflow: hidden; }
+.meter i { display: block; height: 100%; width: 0; background: var(--green); transition: width .4s; }
+.meter i.warn { background: var(--orange); }
+.meter i.bad { background: var(--red); }
+.res-warn { margin-top: 12px; padding: 8px 10px; border-radius: 8px; background: rgba(255,59,48,.12); color: var(--red); font-size: 13px; }
+.job-log { max-height: 260px; overflow: auto; font-size: 12px; white-space: pre-wrap; margin: 0; }
+.recovery-log { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.tag.system { background: rgba(255,59,48,.12); color: var(--red); }

@@ -28,27 +28,8 @@ printf '[Journal]\nStorage=volatile\nRuntimeMaxUse=30M\n' > /etc/systemd/journal
 systemctl restart systemd-journald
 
 echo "== Installing app_msn as a service (auto-start on boot, auto-restart on crash)"
-cat > /etc/systemd/system/app-msn.service <<EOF
-[Unit]
-Description=app_msn Text-to-Speech dashboard
-After=network-online.target sound.target
-Wants=network-online.target
-
-[Service]
-User=$APP_USER
-Group=audio
-SupplementaryGroups=audio
-WorkingDirectory=$APP_DIR
-Environment=PORT=80
-Environment=XDG_RUNTIME_DIR=/run/user/1000
-ExecStart=$APP_DIR/.venv/bin/python app.py
-Restart=always
-RestartSec=3
-Nice=-5
-
-[Install]
-WantedBy=multi-user.target
-EOF
+sed -e "s#@DIR@#$APP_DIR#g" -e "s#@USER@#$APP_USER#g" "$APP_DIR/deploy/app-msn.service" \
+  > /etc/systemd/system/app-msn.service
 systemctl daemon-reload
 systemctl enable app-msn.service
 

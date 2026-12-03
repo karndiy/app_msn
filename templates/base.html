@@ -32,6 +32,7 @@
       <a href="{{ url_for('users') }}" class="{{ 'active' if page == 'users' }}">{{ icon('users') }} {{ _('Users') }}</a>
       <a href="{{ url_for('keys') }}" class="{{ 'active' if page == 'keys' }}">{{ icon('key') }} {{ _('API Keys') }}</a>
       <a href="{{ url_for('settings_page') }}" class="{{ 'active' if page == 'settings' }}">{{ icon('settings') }} {{ _('Settings') }}</a>
+      <a href="{{ url_for('system_page') }}" class="{{ 'active' if page == 'system' }}">{{ icon('server') }} {{ _('System') }}</a>
       <div class="nav-label">{{ _('Assistant') }}</div>
       <a href="{{ url_for('chat_page') }}" class="{{ 'active' if page == 'chat' }}">{{ icon('chat') }} {{ _('Chat AI') }}</a>
       {% endif %}

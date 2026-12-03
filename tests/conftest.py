@@ -8,6 +8,8 @@ import pytest
 _TMP = tempfile.mkdtemp(prefix="appmsn-test-")
 os.environ["APPMSN_DB"] = os.path.join(_TMP, "test.db")
 os.environ["APPMSN_AUDIO"] = os.path.join(_TMP, "audio")
+os.environ["APPMSN_BACKUPS"] = os.path.join(_TMP, "backups")
+os.environ["APPMSN_STATE"] = _TMP
 os.environ["SECRET_KEY"] = "test"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
