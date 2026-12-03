@@ -1,0 +1,312 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block title %}{{ _('System') }}{% endblock %}
+{% block heading %}{{ _('System') }}{% endblock %}
+{% block content %}
+<div style="max-width:760px">
+
+  {# ---------------- resources ---------------- #}
+  <div class="section">
+    <h2 class="section-title">{{ _('Resources') }} <small class="muted" id="resTime"></small></h2>
+    <div class="panel">
+      <div class="res-grid" id="res">
+        <div class="res"><span>{{ _('CPU') }}</span><b data-k="cpu">—</b><div class="meter"><i data-m="cpu"></i></div><small data-k="load"></small></div>
+        <div class="res"><span>{{ _('Temperature') }}</span><b data-k="temp">—</b><div class="meter"><i data-m="temp"></i></div><small data-k="throttle"></small></div>
+        <div class="res"><span>{{ _('Memory') }}</span><b data-k="mem">—</b><div class="meter"><i data-m="mem"></i></div><small data-k="swap"></small></div>
+        <div class="res"><span>{{ _('SD card') }}</span><b data-k="disk">—</b><div class="meter"><i data-m="disk"></i></div><small data-k="diskfree"></small></div>
+        <div class="res"><span>{{ _('This app') }}</span><b data-k="app">—</b><small data-k="appx"></small></div>
+        <div class="res"><span>{{ _('Stored data') }}</span><b data-k="data">—</b><small data-k="datax"></small></div>
+      </div>
+      <div id="resWarn" class="res-warn" hidden></div>
+      <div class="form-actions" style="justify-content:flex-start; margin-top:10px">
+        <button class="btn" type="button" data-job="{{ url_for('system_optimize') }}">{{ _('Optimize now') }}</button>
+        <small class="muted">{{ _('Deletes audio files no message uses, keeps the audio folder under its limit, removes old messages and tidies the database. Also runs every night.') }}</small>
+      </div>
+    </div>
+  </div>
+
+  {# ---------------- running task ---------------- #}
+  <div class="section" id="jobBox" {{ 'hidden' if not job }}>
+    <h2 class="section-title">{{ _('Task') }}: <span id="jobName">{{ job.name }}</span> <span class="tag" id="jobState">{{ job.state }}</span></h2>
+    <pre class="panel job-log" id="jobLog">{{ (job.log or []) | join('\n') }}</pre>
+  </div>
+
+  {# ---------------- settings for automatic jobs ---------------- #}
+  <form method="post" action="{{ url_for('system_settings') }}" class="section">
+    <h2 class="section-title">{{ _('Automatic upkeep') }}</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Nightly backup and clean-up at') }}</b><small>{{ _('Backs up the data, then cleans up audio files and the database.') }}
+          {% if sys_state.maintenance_day %}{{ _('Last run: {day}', day=sys_state.maintenance_day) }}{% endif %}</small></div>
+        <div style="display:flex; gap:10px; align-items:center">
+          <input type="time" name="sys_backup_time" value="{{ s.sys_backup_time }}" required>
+          <label class="switch" title="{{ _('Backup') }}"><input type="checkbox" name="sys_backup_enabled" {{ 'checked' if s.sys_backup_enabled }}><span></span></label>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Keep automatic backups') }}</b><small>{{ _('The oldest are deleted. Backups you make by hand are kept until you delete them.') }}</small></div>
+        <input type="number" name="sys_backup_keep" min="1" max="60" value="{{ s.sys_backup_keep }}" style="width:72px">
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Include audio files in automatic backups') }}</b><small>{{ _('Off: only the database, settings and certificates (small). Audio can be made again.') }}</small></div>
+        <label class="switch"><input type="checkbox" name="sys_backup_audio" {{ 'checked' if s.sys_backup_audio }}><span></span></label>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Audio folder limit') }}</b><small>{{ _('When the folder is bigger, the oldest messages lose their audio (History keeps the text). 0 = no limit.') }}</small></div>
+        <div style="display:flex; gap:6px; align-items:center">
+          <input type="number" name="sys_audio_max_mb" min="0" max="100000" value="{{ s.sys_audio_max_mb }}" style="width:90px"><span class="muted">MB</span>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Restart the app on a schedule') }}</b><small>{{ _('Frees memory on a Pi that runs for weeks. Waits until nothing is playing (at most 15 minutes).') }}
+          {% if sys_state.restart_day %}{{ _('Last restart: {day}', day=sys_state.restart_day) }}{% endif %}</small></div>
+        <div style="display:flex; gap:10px; align-items:center">
+          <input type="time" name="sys_restart_time" value="{{ s.sys_restart_time }}" required>
+          <label class="switch"><input type="checkbox" name="sys_restart_enabled" {{ 'checked' if s.sys_restart_enabled }}><span></span></label>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Restart on') }}</b></div>
+        <div class="day-picks">
+          {% for d in weekdays %}<label><input type="checkbox" name="sys_restart_days" value="{{ loop.index0 }}" {{ 'checked' if loop.index0|string in s.sys_restart_days }}><span>{{ _(d) }}</span></label>{% endfor %}
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Health alerts') }}</b><small>{{ _('An alert when the Pi is too hot, the SD card is almost full, memory is low or the power supply is too weak (at most every 6 hours), and after a recovery at start-up.') }}</small></div>
+        <label class="switch"><input type="checkbox" name="sys_alerts" {{ 'checked' if s.sys_alerts }}><span></span></label>
+      </div>
+    </div>
+    <div class="form-actions"><button class="btn primary" type="submit">{{ _('Save') }}</button></div>
+  </form>
+
+  {# ---------------- backup / restore ---------------- #}
+  <div class="section">
+    <h2 class="section-title">{{ _('Backup and restore') }}</h2>
+    <div class="panel">
+      <p class="muted" style="margin-top:0">{{ _('A backup holds the database (messages, settings, users, API keys, phrases, schedules), the secret key and the TLS certificates. Keep a copy off the Pi: download it.') }}</p>
+      <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center">
+        <button class="btn primary" type="button" id="backupNow">{{ _('Back up now') }}</button>
+        <label><input type="checkbox" id="backupAudio"> {{ _('with audio files') }}</label>
+        <span style="flex:1"></span>
+        <form id="uploadForm" style="display:flex; gap:6px; align-items:center">
+          <input type="file" name="file" accept=".zip" required>
+          <button class="btn" type="submit">{{ _('Restore from file') }}</button>
+        </form>
+      </div>
+      <table style="margin-top:12px">
+        <thead><tr><th>{{ _('Backup') }}</th><th>{{ _('Size') }}</th><th></th></tr></thead>
+        <tbody>
+        {% for b in backups %}
+          <tr>
+            <td><code>{{ b.name }}</code>{% if b.audio %} <span class="tag">{{ _('audio') }}</span>{% endif %}{% if b.broken %} <span class="tag err">{{ _('damaged') }}</span>{% endif %}</td>
+            <td>{{ b.size_kb }} KB</td>
+            <td style="text-align:right; white-space:nowrap">
+              <a class="btn sm" href="{{ url_for('system_backup_download', name=b.name) }}">{{ _('Download') }}</a>
+              {% if not b.broken %}<button class="btn sm" type="button" data-restore="{{ b.name }}">{{ _('Restore') }}</button>{% endif %}
+              <button class="btn sm danger" type="button" data-delete="{{ b.name }}">{{ _('Delete') }}</button>
+            </td>
+          </tr>
+        {% else %}
+          <tr><td colspan="3" class="muted">{{ _('No backups yet.') }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {# ---------------- version / update ---------------- #}
+  <div class="section">
+    <h2 class="section-title">{{ _('Update') }}</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('App version') }}</b>
+          {% if version.git %}<small><code>{{ version.commit }}</code> {{ version.subject }} · {{ version.date[:10] }} · {{ _('branch') }} <code>{{ version.branch }}</code>
+            {% if version.dirty %}<span class="tag err">{{ _('local changes') }}</span>{% endif %}</small>
+          {% else %}<small>{{ _('Not a git checkout: update by copying the new files.') }}</small>{% endif %}
+        </div>
+        {% if version.git %}<button class="btn" type="button" id="checkUpdate">{{ _('Check for updates') }}</button>{% endif %}
+      </div>
+      <div id="updateInfo" class="muted" hidden></div>
+      <div class="form-row" id="updateRow" hidden>
+        <div class="lbl"><b>{{ _('Install the update') }}</b><small>{{ _('Backs up first, installs, checks the new version, then restarts the app. If the new version keeps failing to start, the earlier one is put back automatically.') }}</small></div>
+        <button class="btn primary" type="button" data-job="{{ url_for('system_update') }}" data-confirm="{{ _('Install the update and restart the app?') }}">{{ _('Update now') }}</button>
+      </div>
+      {% if update_state.previous %}
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Roll back') }}</b><small>{{ _('Go back to the version before the last update ({commit}).', commit=update_state.previous[:7]) }}</small></div>
+        <button class="btn" type="button" data-job="{{ url_for('system_rollback') }}" data-confirm="{{ _('Go back to the earlier version and restart the app?') }}">{{ _('Roll back') }}</button>
+      </div>
+      {% endif %}
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Raspberry Pi OS updates') }}</b>
+          <small>{% if can_os_update %}{{ _('Installs security and bug fixes for the operating system (apt). Takes a few minutes.') }}{% else %}{{ _('To allow this from here, run once on the Pi: sudo bash setup_system.sh') }}{% endif %}
+          {% if reboot_required %}<br><span class="tag err">{{ _('A restart of the Pi is needed to finish an update.') }}</span>{% endif %}</small></div>
+        <button class="btn" type="button" data-job="{{ url_for('system_os_update') }}" data-confirm="{{ _('Install operating system updates now?') }}" {{ 'disabled' if not can_os_update }}>{{ _('Install OS updates') }}</button>
+      </div>
+    </div>
+  </div>
+
+  {# ---------------- restart / recovery ---------------- #}
+  <div class="section">
+    <h2 class="section-title">{{ _('Restart and recovery') }}</h2>
+    <div class="panel form-group">
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Restart the app') }}</b><small>{{ _('Takes about 5 seconds. Playback stops.') }}</small></div>
+        <button class="btn" type="button" id="restartApp">{{ _('Restart app') }}</button>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Restart the Pi') }}</b><small>{{ _('Back in about a minute.') if can_reboot else _('To allow this from here, run once on the Pi: sudo bash setup_system.sh') }}</small></div>
+        <button class="btn danger" type="button" id="rebootPi" {{ 'disabled' if not can_reboot }}>{{ _('Restart Pi') }}</button>
+      </div>
+      <div class="form-row">
+        <div class="lbl"><b>{{ _('Automatic recovery') }}</b>
+          <small>
+            <span class="tag {{ 'ok' if systemd else 'off' }}">{{ _('Runs as a service') if systemd else _('Not run as a service') }}</span>
+            <span class="tag {{ 'ok' if watchdog else 'off' }}">{{ _('Watchdog {n} s', n=watchdog|int) if watchdog else _('No watchdog') }}</span>
+            <span class="tag {{ 'ok' if recover_on else 'off' }}">{{ _('Start-up checks on') if recover_on else _('Start-up checks off') }}</span><br>
+            {{ _('The service restarts the app if it stops or stops answering; at start-up a damaged database is restored from the newest backup and a failing update is undone.') }}
+            {% if not (watchdog and recover_on) %}{{ _('To turn everything on, run once on the Pi: sudo bash setup_system.sh') }}{% endif %}
+          </small></div>
+      </div>
+      {% if recovery %}
+      <ul class="recovery-log">
+        {% for e in recovery %}<li><small class="muted">{{ e.time.replace('T', ' ') }}</small> <b>{{ e.action }}</b>: {{ e.detail }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const t = Speak.t;
+  const $ = (s, r = document) => r.querySelector(s);
+  const post = async (url, body) => {
+    const opts = { method: 'POST' };
+    if (body instanceof FormData) opts.body = body;
+    else if (body) { opts.headers = { 'Content-Type': 'application/json' }; opts.body = JSON.stringify(body); }
+    const r = await fetch(url, opts);
+    let d = {}; try { d = await r.json(); } catch {}
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    return d;
+  };
+  const fail = (e) => Speak.toast(e.message || {{ _('Could not reach the server.')|tojson }}, 'error', 7000);
+
+  // ----- resources, every 5 s -----
+  const pct = (a, b) => (b ? Math.round(100 * a / b) : 0);
+  const setM = (k, p) => { const m = $(`[data-m="${k}"]`); m.style.width = Math.min(100, p) + '%';
+    m.className = p >= 90 ? 'bad' : p >= 75 ? 'warn' : ''; };
+  const setK = (k, v) => { $(`[data-k="${k}"]`).textContent = v; };
+  const dur = (s) => { const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+    return (d ? d + 'd ' : '') + h + 'h ' + m + 'm'; };
+  async function loadRes() {
+    try {
+      const r = await (await fetch('{{ url_for('system_resources') }}')).json();
+      setK('cpu', r.cpu_percent + ' %'); setM('cpu', r.cpu_percent);
+      setK('load', {{ _('Load')|tojson }} + ' ' + r.load.join(' · ') + ' · ' + r.cpu_count + ' ' + {{ _('cores')|tojson }});
+      setK('temp', r.temp_c == null ? '—' : r.temp_c + ' °C'); setM('temp', r.temp_c == null ? 0 : r.temp_c / 85 * 100);
+      setK('throttle', r.throttle_problems.length ? r.throttle_problems.join(', ') : {{ _('Power and cooling OK')|tojson }});
+      setK('mem', r.mem_used_mb + ' / ' + r.mem_total_mb + ' MB'); setM('mem', pct(r.mem_used_mb, r.mem_total_mb));
+      setK('swap', {{ _('Swap')|tojson }} + ' ' + r.swap_used_mb + ' / ' + r.swap_total_mb + ' MB');
+      setK('disk', (r.disk_used_mb / 1024).toFixed(1) + ' / ' + (r.disk_total_mb / 1024).toFixed(1) + ' GB');
+      setM('disk', pct(r.disk_used_mb, r.disk_total_mb));
+      setK('diskfree', (r.disk_free_mb / 1024).toFixed(1) + ' GB ' + {{ _('free')|tojson }});
+      setK('app', r.app_rss_mb + ' MB');
+      setK('appx', r.app_threads + ' ' + {{ _('threads')|tojson }} + ' · ' + {{ _('Pi up')|tojson }} + ' ' + dur(r.uptime_s));
+      setK('data', r.audio_mb + ' MB');
+      setK('datax', r.audio_files + ' ' + {{ _('audio files')|tojson }} + ' · ' + {{ _('database')|tojson }} + ' ' + r.db_kb + ' KB');
+      $('#resTime').textContent = r.time.slice(11);
+      const w = $('#resWarn'); w.hidden = !r.warnings.length; w.textContent = r.warnings.join(' · ');
+    } catch {}
+  }
+  loadRes(); setInterval(loadRes, 5000);
+
+  // ----- long tasks (backup, optimize, update, OS update) -----
+  let polling = null;
+  function showJob(j) {
+    if (!j || !j.name) return;
+    $('#jobBox').hidden = false;
+    $('#jobName').textContent = j.name;
+    const st = $('#jobState'); st.textContent = j.state;
+    st.className = 'tag ' + (j.state === 'ok' ? 'ok' : j.state === 'failed' ? 'err' : '');
+    const log = $('#jobLog'); log.textContent = j.log.join('\n'); log.scrollTop = log.scrollHeight;
+  }
+  function watchJob(reloadWhenDone) {
+    clearInterval(polling);
+    polling = setInterval(async () => {
+      try {
+        const j = await (await fetch('{{ url_for('system_job') }}')).json();
+        showJob(j);
+        if (j.state !== 'running') {
+          clearInterval(polling);
+          Speak.toast(j.state === 'ok' ? {{ _('Done')|tojson }} : {{ _('Failed')|tojson }}, j.state === 'ok' ? 'success' : 'error');
+          if (reloadWhenDone) setTimeout(() => location.reload(), 1500);
+        }
+      } catch { /* the app may be restarting */ }
+    }, 1500);
+  }
+  async function startJob(url, body) {
+    try { showJob((await post(url, body)).job); watchJob(true); } catch (e) { fail(e); }
+  }
+  {% if job and job.state == 'running' %}watchJob(true);{% endif %}
+
+  // the app restarts after an update or restore: wait until it answers again, then reload
+  function reloadWhenBack(ms = 4000) {
+    setTimeout(async function again() {
+      try { const r = await fetch('{{ url_for('api_health') }}', { cache: 'no-store' }); if (r.ok) return location.reload(); } catch {}
+      setTimeout(again, 2000);
+    }, ms);
+  }
+
+  document.querySelectorAll('[data-job]').forEach((b) => b.addEventListener('click', () => {
+    if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+    startJob(b.dataset.job);
+    if (/update$|rollback$/.test(b.dataset.job)) reloadWhenBack(15000);
+  }));
+  $('#backupNow').addEventListener('click', () => startJob('{{ url_for('system_backup') }}', { audio: $('#backupAudio').checked }));
+
+  const restoreMsg = {{ _('Restore this backup? Messages, settings, users and keys are replaced by the ones in the backup (a backup of the current data is made first). The app restarts.')|tojson }};
+  document.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm(restoreMsg)) return;
+    try {
+      const d = await post('{{ url_for('system_backup_restore', name='NAME') }}'.replace('NAME', b.dataset.restore));
+      Speak.toast(d.message, 'success', 8000); reloadWhenBack();
+    } catch (e) { fail(e); }
+  }));
+  $('#uploadForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!confirm(restoreMsg)) return;
+    try {
+      const d = await post('{{ url_for('system_restore_upload') }}', new FormData(e.currentTarget));
+      Speak.toast(d.message, 'success', 8000); reloadWhenBack();
+    } catch (err) { fail(err); }
+  });
+  document.querySelectorAll('[data-delete]').forEach((b) => b.addEventListener('click', async () => {
+    if (!confirm({{ _('Delete this backup?')|tojson }})) return;
+    try { await post('{{ url_for('system_backup_delete', name='NAME') }}'.replace('NAME', b.dataset.delete)); b.closest('tr').remove(); }
+    catch (e) { fail(e); }
+  }));
+
+  $('#checkUpdate')?.addEventListener('click', async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    try {
+      const d = await post('{{ url_for('system_update_check') }}');
+      const info = $('#updateInfo'); info.hidden = false;
+      info.textContent = d.behind
+        ? t({{ _('{n} new changes on {branch}:')|tojson }}, { n: d.behind, branch: d.upstream }) + ' ' + d.new.join(' · ')
+        : {{ _('The app is up to date.')|tojson }};
+      $('#updateRow').hidden = !d.behind;
+    } catch (err) { fail(err); } finally { b.disabled = false; }
+  });
+
+  $('#restartApp').addEventListener('click', async () => {
+    if (!confirm({{ _('Restart the app now? Playback stops.')|tojson }})) return;
+    try { Speak.toast((await post('{{ url_for('system_restart') }}')).message, 'info', 6000); reloadWhenBack(); } catch (e) { fail(e); }
+  });
+  $('#rebootPi').addEventListener('click', async () => {
+    if (!confirm({{ _('Restart the Raspberry Pi now?')|tojson }})) return;
+    try { Speak.toast((await post('{{ url_for('system_reboot') }}')).message, 'info', 10000); reloadWhenBack(30000); } catch (e) { fail(e); }
+  });
+</script>
+{% endblock %}

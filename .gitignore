@@ -8,3 +8,9 @@ tts.db-*
 .secret_key
 .pytest_cache/
 certs/
+backups/
+.boot_state.json
+.update_state.json
+.recovery.json
+.system_state.json
+*.part

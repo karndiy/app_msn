@@ -11,6 +11,7 @@ import secrets
 import shutil
 import sqlite3
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -21,7 +22,6 @@ from urllib.parse import urlparse
 import click
 from flask import (Flask, abort, flash, g, has_request_context, jsonify, make_response,
                    redirect, render_template, request, send_from_directory, session, url_for)
-import anthropic
 import requests
 from gtts import gTTS
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -32,7 +32,9 @@ except ImportError:  # app still works with Google only
     edge_tts = None
 
 import chat_ai
+from chat_ai import anthropic  # loaded on first use (saves ~60 MB when Chat AI uses Local AI or is off)
 import docs
+import system_tools
 from i18n import UI_LANGS, js_strings, translate
 from messages import FIELDS as MESSAGE_FIELDS, PayloadError, normalize
 from mqtt_sub import MqttSubscriber, guess_kind, is_link
@@ -41,6 +43,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.environ.get("APPMSN_DB", os.path.join(BASE_DIR, "tts.db"))
 AUDIO_DIR = os.environ.get("APPMSN_AUDIO", os.path.join(BASE_DIR, "audio"))
 SECRET_FILE = os.path.join(BASE_DIR, ".secret_key")
+BACKUP_DIR = os.environ.get("APPMSN_BACKUPS", os.path.join(BASE_DIR, "backups"))
+STATE_DIR = os.environ.get("APPMSN_STATE", BASE_DIR)          # .update_state.json, .recovery.json, …
 MAX_TEXT_LEN = 5000
 HISTORY_PAGE_SIZE = 20
 REPEAT_MAX = 5           # play a message up to 5 times in a row on the server
@@ -143,8 +147,19 @@ DEFAULT_SETTINGS = {
     "ai_local_key": "",
     "ai_local_models": "",      # one model id per line
     "ai_local_model": "",
+    # System page: backup, scheduled restart, storage limits, health alerts
+    "sys_backup_enabled": True,
+    "sys_backup_time": "03:00",
+    "sys_backup_keep": 7,
+    "sys_backup_audio": False,
+    "sys_restart_enabled": False,
+    "sys_restart_time": "04:30",
+    "sys_restart_days": "0123456",
+    "sys_audio_max_mb": 500,        # audio folder limit; oldest files go first (0 = no limit)
+    "sys_alerts": True,
 }
-SOURCES = {"web": "Web", "api": "API", "mqtt": "MQTT", "schedule": "Schedule", "phrase": "Phrase", "ai": "AI"}
+SOURCES = {"web": "Web", "api": "API", "mqtt": "MQTT", "schedule": "Schedule", "phrase": "Phrase", "ai": "AI",
+           "system": "System"}
 CATEGORIES = {"noti": "Alert", "sms": "SMS"}     # standard message types kept in History
 LEVEL_LABELS = {"info": "Info", "warning": "Warning", "critical": "Critical"}
 THEMES = {"light": "Light", "warm": "Warm", "dark": "Dark", "system": "System"}
@@ -402,6 +417,10 @@ PUBLIC_ENDPOINTS = {"static", "login", "setup", "set_lang", "api_health", "api_s
 ADMIN_ENDPOINTS = {
     "keys", "settings_page", "test_sound", "preview_voice", "test_chime", "mqtt_status", "mqtt_reconnect",
     "chat_page", "chat_send", "chat_reset", "ai_local_models",
+    "system_page", "system_resources", "system_settings", "system_optimize", "system_backup",
+    "system_backup_download", "system_backup_restore", "system_backup_delete", "system_restore_upload",
+    "system_restart", "system_reboot", "system_update_check", "system_update", "system_rollback",
+    "system_os_update", "system_job",
     "phrase_delete", "schedule_toggle", "schedule_run", "schedule_delete", "delete",
     "users", "user_update", "user_delete",
 }
@@ -1571,7 +1590,7 @@ def ai_tool(name, a):
         if not isinstance(changes, dict) or not changes:
             return "Give 'changes' as an object of setting names and new values.", True
         cur = get_settings()
-        bad = [k for k in changes if k not in DEFAULT_SETTINGS or k.startswith("ai_")]
+        bad = [k for k in changes if k not in DEFAULT_SETTINGS or k.startswith(("ai_", "sys_"))]
         if bad:
             return f"Cannot change: {', '.join(bad)} (unknown setting or a Chat AI setting).", True
         form = settings_as_form(cur)
@@ -1985,6 +2004,7 @@ def scheduler_tick(now=None):
             n = cleanup_old(db, get_settings()["retention_days"])
             if n:
                 app.logger.info("Cleanup: deleted %d old messages", n)
+        system_tick(now)
 
 
 def _scheduler_loop():
@@ -1998,6 +2018,370 @@ def _scheduler_loop():
 
 def start_scheduler():
     threading.Thread(target=_scheduler_loop, daemon=True, name="scheduler").start()
+
+
+# ---------- System: resources, backup / restore, restart, update, recovery (see system_tools.py) ----------
+CPU = system_tools.CpuSampler()
+JOBS = system_tools.Jobs()
+UPDATE_STATE = os.path.join(STATE_DIR, ".update_state.json")    # previous version, for "Roll back"
+RECOVERY_FILE = os.path.join(STATE_DIR, ".recovery.json")       # what recover.py did at start-up
+BOOT_FILE = os.path.join(STATE_DIR, ".boot_state.json")         # recover.py's failed-start counter
+SYS_STATE = os.path.join(STATE_DIR, ".system_state.json")       # day of the last automatic backup / restart
+OS_UPDATE_CMD = ["/usr/local/sbin/app-msn-os-update"]           # installed by setup_system.sh
+REBOOT_CMD = ["/usr/bin/systemctl", "reboot"]
+SYS_WINDOW_MIN = 30              # an automatic backup/restart still runs this many minutes after its time
+RESTART_WAIT_MAX = 15 * 60       # a scheduled restart waits for playback to end, at most this long
+HEALTHY_AFTER = 120              # s up before the failed-start counter is cleared
+ALERT_EVERY = 6 * 3600           # the same health warning at most every 6 hours
+APP_START = time.time()
+_alerted: dict[str, float] = {}
+_restart_due_since = None
+
+
+def system_alert(text, level="warning", **kw):
+    """An alert from the Pi itself (chime, spoken, History), if System alerts are on."""
+    s = get_settings()
+    if not s["sys_alerts"]:
+        return None
+    p = normalize({"type": "noti", "title": "System", "text": _in_lang(text, s["default_lang"], **kw),
+                   "level": level})
+    return handle_message(p, "system")
+
+
+def restart_app(reason, delay=1.5):
+    """Start the app again in the same process (systemd keeps watching it): stop playback and
+    MQTT, then exec. The delay lets the web page get its answer first."""
+    app.logger.warning("Restarting app-msn: %s", reason)
+
+    def go():
+        time.sleep(delay)
+        try:
+            stop_playback()
+            mqtt_client.stop()
+        except Exception:
+            pass
+        os.execv(sys.executable, [sys.executable, *sys.argv])
+    threading.Thread(target=go, daemon=True, name="restart").start()
+
+
+def _referenced_files():
+    return {r[0] for r in get_db().execute("SELECT filename FROM speeches WHERE filename IS NOT NULL AND filename != ''")}
+
+
+def run_maintenance(log, backup=False, include_audio=False):
+    """Nightly upkeep (also the "Optimize now" button): backup, database tidy-up, audio clean-up."""
+    with app.app_context():
+        s = get_settings()
+        if backup:
+            name = system_tools.make_backup(BACKUP_DIR, DB_PATH, BASE_DIR, include_audio, AUDIO_DIR, "auto")
+            log(f"Backup saved: {name}")
+            for old in system_tools.prune_backups(BACKUP_DIR, s["sys_backup_keep"]):
+                log(f"Old backup removed: {old}")
+        n = cleanup_old(get_db(), s["retention_days"])
+        if n:
+            log(f"Deleted {n} messages older than {s['retention_days']} days")
+        files, freed, used = system_tools.trim_audio(AUDIO_DIR, _referenced_files(), s["sys_audio_max_mb"])
+        log(f"Audio folder: removed {files} files ({freed / 2**20:.1f} MB)"
+            + (f", {len(used)} of them oldest messages over the {s['sys_audio_max_mb']} MB limit" if used else ""))
+        saved = system_tools.db_maintenance(DB_PATH)
+        log(f"Database optimized ({saved // 1024} KB saved)")
+    return "Done."
+
+
+def _in_window(now, hhmm):
+    try:
+        h, m = map(int, parse_hhmm(hhmm).split(":"))
+    except ValueError:
+        return False
+    start = now.replace(hour=h, minute=m, second=0, microsecond=0)
+    return start <= now < start + timedelta(minutes=SYS_WINDOW_MIN)
+
+
+def system_tick(now):
+    """Called by the scheduler every tick: nightly backup, scheduled restart, health alerts."""
+    global _restart_due_since
+    s = get_settings()
+    state = system_tools.read_json(SYS_STATE)
+    today = now.strftime("%Y-%m-%d")
+    if _in_window(now, s["sys_backup_time"]) and state.get("maintenance_day") != today:
+        if JOBS.start("nightly", lambda log: run_maintenance(log, s["sys_backup_enabled"], s["sys_backup_audio"])):
+            system_tools.write_json(SYS_STATE, {**state, "maintenance_day": today})
+    if (s["sys_restart_enabled"] and str(now.weekday()) in s["sys_restart_days"]
+            and _in_window(now, s["sys_restart_time"]) and state.get("restart_day") != today):
+        _restart_due_since = _restart_due_since or time.time()
+        busy = player_status()["playing"] or player_status()["queued"] or (
+            JOBS.current and JOBS.current["state"] == "running")
+        if not busy or time.time() - _restart_due_since > RESTART_WAIT_MAX:
+            system_tools.write_json(SYS_STATE, {**system_tools.read_json(SYS_STATE), "restart_day": today})
+            _restart_due_since = None
+            restart_app("scheduled restart")
+    if now.minute % 5 == 0 and now.second < SCHEDULER_TICK:
+        r = system_tools.resources(CPU, BASE_DIR, AUDIO_DIR, DB_PATH)
+        for key, text, kw in system_tools.warnings(r):
+            if time.time() - _alerted.get(key, 0) > ALERT_EVERY:
+                _alerted[key] = time.time()
+                app.logger.warning("System: " + text.format(**kw))
+                system_alert(text, **kw)
+
+
+def announce_recovery():
+    """Alert once about what recover.py did before this start (database restored, update undone)."""
+    data = system_tools.read_json(RECOVERY_FILE)
+    events = data.get("events", [])
+    new = [e for e in events if not e.get("seen")]
+    if not new:
+        return
+    for e in new:
+        e["seen"] = True
+        app.logger.warning("Recovery at start-up: %s: %s", e["action"], e["detail"])
+        try:
+            system_alert("Recovery at start-up: {detail}", level="critical", detail=e["detail"])
+        except Exception:
+            app.logger.exception("Could not raise the recovery alert")
+    system_tools.write_json(RECOVERY_FILE, {"events": events})
+
+
+def _watchdog_loop():
+    """Tell systemd the app is alive (only while its web server answers), and clear recover.py's
+    failed-start counter once the app has been up for a while."""
+    wd = system_tools.watchdog_seconds()
+    system_tools.sd_notify("READY=1")
+    port = int(os.environ.get("PORT", 80))
+    healthy = False
+    while True:
+        try:
+            ok = requests.get(f"http://127.0.0.1:{port}/api/health", timeout=10).ok
+        except Exception:
+            ok = False
+        if ok:
+            system_tools.sd_notify("WATCHDOG=1")
+            if not healthy and time.time() - APP_START > HEALTHY_AFTER:
+                healthy = True
+                if os.path.exists(BOOT_FILE):
+                    system_tools.write_json(BOOT_FILE, {**system_tools.read_json(BOOT_FILE), "starts": 0})
+        if healthy and not wd:
+            return                   # nothing more to do without a systemd watchdog
+        time.sleep(wd / 3 if wd else 30)
+
+
+def _sudo_ok(cmd):
+    try:
+        return system_tools.sudo_allowed(cmd)
+    except Exception:
+        return False
+
+
+def _job_json():
+    return JOBS.current or {}
+
+
+@app.get("/system")
+def system_page():
+    s = get_settings()
+    return render_template(
+        "system.html", page="system", backups=system_tools.list_backups(BACKUP_DIR),
+        version=system_tools.version_info(BASE_DIR), update_state=system_tools.read_json(UPDATE_STATE),
+        recovery=list(reversed(system_tools.read_json(RECOVERY_FILE).get("events", [])))[:10],
+        sys_state=system_tools.read_json(SYS_STATE),
+        systemd=bool(os.environ.get("INVOCATION_ID")), watchdog=system_tools.watchdog_seconds(),
+        recover_on=os.path.exists(BOOT_FILE), can_reboot=_sudo_ok(REBOOT_CMD),
+        can_os_update=_sudo_ok(OS_UPDATE_CMD), reboot_required=os.path.exists("/var/run/reboot-required"),
+        job=_job_json(), weekdays=WEEKDAYS, s=s)
+
+
+@app.get("/api/system/resources")
+def system_resources():
+    r = system_tools.resources(CPU, BASE_DIR, AUDIO_DIR, DB_PATH)
+    r["warnings"] = [_(text, **kw) for _k, text, kw in system_tools.warnings(r)]
+    r["throttle_problems"] = [_(p) for p in r["throttle_problems"]]
+    return jsonify(r)
+
+
+@app.get("/api/system/job")
+def system_job():
+    return jsonify(_job_json())
+
+
+@app.post("/system/settings")
+def system_settings():
+    f = request.form
+    errors = []
+    times = {}
+    for k in ("sys_backup_time", "sys_restart_time"):
+        try:
+            times[k] = parse_hhmm(f.get(k, ""))
+        except ValueError:
+            errors.append(_("Times must be HH:MM (24-hour)."))
+    days = "".join(sorted(set(d for d in f.getlist("sys_restart_days") if d in "0123456" and len(d) == 1)))
+    try:
+        keep, max_mb = int(f.get("sys_backup_keep", 7)), int(f.get("sys_audio_max_mb", 0))
+    except ValueError:
+        keep, max_mb = -1, -1
+    if not 1 <= keep <= 60:
+        errors.append(_("Keep between 1 and 60 automatic backups."))
+    if not 0 <= max_mb <= 100000:
+        errors.append(_("Audio folder limit must be between 0 and 100000 MB."))
+    if f.get("sys_restart_enabled") == "on" and not days:
+        errors.append(_("Pick at least one day for the scheduled restart."))
+    if errors:
+        for e in dict.fromkeys(errors):
+            flash(e, "error")
+    else:
+        save_settings({"sys_backup_enabled": f.get("sys_backup_enabled") == "on",
+                       "sys_backup_audio": f.get("sys_backup_audio") == "on",
+                       "sys_backup_keep": keep, "sys_audio_max_mb": max_mb,
+                       "sys_restart_enabled": f.get("sys_restart_enabled") == "on",
+                       "sys_restart_days": days or "0123456", "sys_alerts": f.get("sys_alerts") == "on",
+                       **times})
+        flash(_("Settings saved."), "success")
+    return redirect(url_for("system_page"))
+
+
+def _start_job(name, fn):
+    if not JOBS.start(name, fn):
+        return jsonify(error=_("Another task is still running. Wait for it to finish.")), 409
+    return jsonify(ok=True, job=_job_json())
+
+
+@app.post("/system/optimize")
+def system_optimize():
+    return _start_job("optimize", run_maintenance)
+
+
+@app.post("/system/backup")
+def system_backup():
+    audio = (request.get_json(silent=True) or {}).get("audio") is True
+
+    def job(log):
+        name = system_tools.make_backup(BACKUP_DIR, DB_PATH, BASE_DIR, audio, AUDIO_DIR, "manual")
+        log(f"Backup saved: {name}")
+    return _start_job("backup", job)
+
+
+def _backup_path(name):
+    if not system_tools.BACKUP_RE.match(name) or not os.path.isfile(os.path.join(BACKUP_DIR, name)):
+        abort(404)
+    return os.path.join(BACKUP_DIR, name)
+
+
+@app.get("/system/backup/<name>")
+def system_backup_download(name):
+    _backup_path(name)
+    return send_from_directory(BACKUP_DIR, name, as_attachment=True, mimetype="application/zip")
+
+
+@app.post("/system/backup/<name>/delete")
+def system_backup_delete(name):
+    os.remove(_backup_path(name))
+    return jsonify(ok=True)
+
+
+def _check_backup_file(path):
+    z, _man = system_tools.check_backup(path)
+    z.close()
+
+
+def _restore(path):
+    """Check, keep a copy of the current data, restore, restart."""
+    try:
+        _check_backup_file(path)
+    except system_tools.BackupError as exc:
+        return jsonify(error=_(str(exc))), 400
+    if JOBS.current and JOBS.current["state"] == "running":
+        return jsonify(error=_("Another task is still running. Wait for it to finish.")), 409
+    safety = system_tools.make_backup(BACKUP_DIR, DB_PATH, BASE_DIR, label="before-restore")
+    try:
+        man = system_tools.restore_backup(path, DB_PATH, BASE_DIR, AUDIO_DIR)
+    except Exception as exc:
+        app.logger.exception("Restore failed")
+        return jsonify(error=_("Restore failed: {error}. Your data before the restore is in {name}.",
+                               error=exc, name=safety)), 500
+    restart_app("restored a backup")
+    return jsonify(ok=True, message=_("Backup from {date} restored. The app restarts now; log in again if asked.",
+                                      date=(man.get("created") or "?").replace("T", " ")), safety=safety)
+
+
+@app.post("/system/backup/<name>/restore")
+def system_backup_restore(name):
+    return _restore(_backup_path(name))
+
+
+@app.post("/system/restore-upload")
+def system_restore_upload():
+    up = request.files.get("file")
+    if not up or not up.filename:
+        return jsonify(error=_("Choose a backup file first.")), 400
+    os.makedirs(BACKUP_DIR, mode=0o700, exist_ok=True)
+    name = f"appmsn-{datetime.now():%Y%m%d-%H%M%S}-uploaded.zip"
+    path = os.path.join(BACKUP_DIR, name)
+    up.save(path + ".part")
+    try:
+        _check_backup_file(path + ".part")
+    except system_tools.BackupError as exc:
+        os.remove(path + ".part")
+        return jsonify(error=_(str(exc))), 400
+    os.replace(path + ".part", path)
+    return _restore(path)
+
+
+@app.post("/system/restart")
+def system_restart():
+    restart_app(f"by {current_user()['username']}")
+    return jsonify(ok=True, message=_("Restarting the app… The page reloads in a few seconds."))
+
+
+@app.post("/system/reboot")
+def system_reboot():
+    if not _sudo_ok(REBOOT_CMD):
+        return jsonify(error=_("Not allowed yet: run sudo bash setup_system.sh on the Pi once.")), 400
+    app.logger.warning("Reboot requested by %s", current_user()["username"])
+
+    def go():
+        time.sleep(2)
+        stop_playback()
+        subprocess.run(["sudo", "-n", *REBOOT_CMD], timeout=60)
+    threading.Thread(target=go, daemon=True).start()
+    return jsonify(ok=True, message=_("The Pi is restarting. It is back in about a minute."))
+
+
+@app.post("/system/update/check")
+def system_update_check():
+    try:
+        return jsonify(system_tools.check_updates(BASE_DIR))
+    except (system_tools.UpdateError, OSError, subprocess.TimeoutExpired) as exc:
+        return jsonify(error=str(exc)), 400
+
+
+@app.post("/system/update")
+def system_update():
+    def job(log):
+        name = system_tools.make_backup(BACKUP_DIR, DB_PATH, BASE_DIR, label="before-update")
+        log(f"Backup saved: {name}")
+        system_tools.apply_update(BASE_DIR, UPDATE_STATE, log=log)
+        log("Restarting the app with the new version …")
+        restart_app("update")
+    return _start_job("update", job)
+
+
+@app.post("/system/rollback")
+def system_rollback():
+    def job(log):
+        system_tools.rollback(BASE_DIR, UPDATE_STATE, log=log)
+        log("Restarting the app with the earlier version …")
+        restart_app("roll back")
+    return _start_job("rollback", job)
+
+
+@app.post("/system/os-update")
+def system_os_update():
+    if not _sudo_ok(OS_UPDATE_CMD):
+        return jsonify(error=_("Not allowed yet: run sudo bash setup_system.sh on the Pi once.")), 400
+
+    def job(log):
+        system_tools.run_logged(["sudo", "-n", *OS_UPDATE_CMD], log)
+        if os.path.exists("/var/run/reboot-required"):
+            log("A restart of the Pi is needed to finish the update.")
+    return _start_job("os-update", job)
 
 
 @app.post("/player/replay/<int:speech_id>")
@@ -2221,7 +2605,9 @@ init_db()
 def start_background():
     with app.app_context():
         mqtt_client.reconfigure(get_settings())
+        announce_recovery()
     start_scheduler()
+    threading.Thread(target=_watchdog_loop, daemon=True, name="watchdog").start()
 
 @app.cli.command("create-user")
 @click.argument("username")

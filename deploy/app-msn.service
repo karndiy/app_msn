@@ -1,0 +1,33 @@
+# Installed by setup_system.sh (or optimize_pi.sh) as /etc/systemd/system/app-msn.service.
+# @USER@ and @DIR@ are filled in by the script.
+[Unit]
+Description=app_msn Text-to-Speech dashboard
+After=network-online.target sound.target
+Wants=network-online.target
+# Keep trying for ever: a Pi far away should come back on its own
+StartLimitIntervalSec=0
+
+[Service]
+User=@USER@
+Group=audio
+SupplementaryGroups=audio
+WorkingDirectory=@DIR@
+Environment=PORT=80
+Environment=XDG_RUNTIME_DIR=/run/user/1000
+# Start-up checks: restore a damaged database, undo an update that keeps crashing (never blocks the start)
+ExecStartPre=-@DIR@/.venv/bin/python @DIR@/recover.py
+ExecStart=@DIR@/.venv/bin/python app.py
+Restart=always
+RestartSec=3
+# The app tells systemd it is alive while its web server answers; no answer for 2 minutes = restart
+WatchdogSec=120
+NotifyAccess=main
+TimeoutStopSec=15
+Nice=-5
+# Resource limits: a runaway player or download cannot take the whole Pi
+MemoryHigh=350M
+MemoryMax=500M
+TasksMax=200
+
+[Install]
+WantedBy=multi-user.target

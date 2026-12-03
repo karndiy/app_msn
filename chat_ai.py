@@ -9,11 +9,27 @@ run_turn() runs one user turn: it calls the Messages API, runs any tools Claude 
 sends the results back, and repeats until Claude answers in text (or MAX_STEPS is reached).
 The whole conversation, including Claude's thinking blocks, is kept unchanged between turns.
 """
+import importlib
 import json
 import re
 
-import anthropic
 import requests
+
+
+class _Lazy:
+    """Imports a module the first time it is used. The anthropic SDK costs about 60 MB of
+    memory, too much to load on a 1 GB Pi when Chat AI is off or uses a Local AI server."""
+
+    def __init__(self, name):
+        self._name, self._mod = name, None
+
+    def __getattr__(self, attr):
+        if self._mod is None:
+            self._mod = importlib.import_module(self._name)
+        return getattr(self._mod, attr)
+
+
+anthropic = _Lazy("anthropic")
 
 MAX_STEPS = 12               # model calls per user message (each may run several tools)
 MAX_TOKENS = 16000
